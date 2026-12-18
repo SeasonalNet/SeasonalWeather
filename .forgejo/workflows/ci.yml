@@ -29,6 +29,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           REF: ${{ github.ref }}
         run: |
+          umask 0022
           set -eu
           if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "${REF#refs/tags/}" != "$REF" ]; then
             printf 'run_checks=true\nrun_images=true\n' >> "$FORGEJO_OUTPUT"
@@ -71,6 +72,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
         run: |
+          umask 0022
           set -eu
           if [ "$EVENT_NAME" = "pull_request" ]; then
             base="$PR_BASE"
@@ -87,6 +89,7 @@ jobs:
           echo "QUALITY_SUPPRESSIONS_BASE=$base" >> "$FORGEJO_ENV"
       - name: Install Python tooling
         run: |
+          umask 0022
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake make python3 python3-venv python3-pip
           python3 -m venv .venv-bootstrap
@@ -97,9 +100,10 @@ jobs:
           . .venv/bin/activate
           .venv-bootstrap/bin/uv sync --frozen --active --group controller --group worker-runtime --group dev
       - name: Audit locked Python dependencies
-        run: .venv-bootstrap/bin/uv audit --locked --preview-features audit-command
+        run: umask 0022 && .venv-bootstrap/bin/uv audit --locked --preview-features audit-command
       - name: Run the repository check interface
         run: |
+          umask 0022
           . .venv/bin/activate
           make check
 
@@ -122,9 +126,10 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-uv-
       - name: Prepare runner-provided Docker
         shell: bash
-        run: bash ./tools/ci/bootstrap_docker.sh
+        run: umask 0022 && bash ./tools/ci/bootstrap_docker.sh
       - name: Install Python tooling
         run: |
+          umask 0022
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake make python3 python3-venv python3-pip
           python3 -m venv .venv
@@ -133,5 +138,6 @@ jobs:
           .venv/bin/uv sync --frozen --active --group controller --group worker-runtime --group dev
       - name: Build, inspect, and synthesize with the Phase 2 image matrix
         run: |
+          umask 0022
           . .venv/bin/activate
           make phase2-images
