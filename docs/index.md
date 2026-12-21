@@ -20,6 +20,7 @@ points to the detailed contracts.
 - [Optional PostgreSQL preflight](p4-01-postgresql-preflight.md)
 - [PostgreSQL migration framework and schema governance](p4-02-postgresql-migrations.md)
 - [P6-02 PostgreSQL and outbox failure matrix](p6-02-postgresql-outbox-failure-matrix.md)
+- [P6-03 Backfill, GIS, and upstream failure matrix](p6-03-backfill-gis-upstream-failure-matrix.md)
 - [Lifecycle and shutdown](lifecycle-shutdown.md)
 - [Runtime diagnostics](runtime-diagnostics.md)
 - [Runtime wrappers](runtime-wrappers.md)
