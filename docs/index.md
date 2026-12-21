@@ -21,6 +21,7 @@ points to the detailed contracts.
 - [PostgreSQL migration framework and schema governance](p4-02-postgresql-migrations.md)
 - [P6-02 PostgreSQL and outbox failure matrix](p6-02-postgresql-outbox-failure-matrix.md)
 - [P6-03 Backfill, GIS, and upstream failure matrix](p6-03-backfill-gis-upstream-failure-matrix.md)
+- [P6-04 Backup, restore, and point-in-time recovery](p6-04-backup-restore-pitr.md)
 - [Lifecycle and shutdown](lifecycle-shutdown.md)
 - [Runtime diagnostics](runtime-diagnostics.md)
 - [Runtime wrappers](runtime-wrappers.md)
