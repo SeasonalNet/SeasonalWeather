@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
-ARG UV_VERSION=0.13.8
-ARG PYTHON_BASE=python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
+ARG UV_VERSION=0.14.0
+ARG PYTHON_BASE=python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 FROM ${PYTHON_BASE} AS builder
@@ -36,9 +36,9 @@ ARG DECTALK_SOURCE_URL="https://github.com/dectalk/dectalk/archive/refs/tags/202
 ARG DECTALK_SOURCE_SHA256="511c845e453917eea3a353cdbe8e0401360d8992dcfadfe2e9b4b83fde168f7e"
 ARG VOICETEXT_ARCHIVE_URL="https://cdn.dondaplayer.com/WeatherRadioSuite-LIB.zip"
 ARG VOICETEXT_ARCHIVE_SHA256="441ac30ea4bf899f81896f374b330860c5e9022601ca2b3e3c8cbf89e33fa8f5"
-ARG SPEECHIFY_RELEASE_URL="https://github.com/wagwan-piffting-blud/Speechify/releases/download/2026.09.06/spfy-linux-x86_64-2026.09.06.tar.gz"
-ARG SPEECHIFY_RELEASE_SHA256="b932f76874be06e9545fbd677bb050d0d603d93519a4710a4d474db16784a6c5"
-ARG SPEECHIFY_COMMIT="698c6e137cde17815272e7090be05442bed995e9"
+ARG SPEECHIFY_RELEASE_URL="https://github.com/wagwan-piffting-blud/Speechify/releases/download/2026.12.05/spfy-linux-x86_64-2026.12.05.tar.gz"
+ARG SPEECHIFY_RELEASE_SHA256="75db5efec5c34e221459c180c690dabd1e722a7e42ac9921c621a43599043e28"
+ARG SPEECHIFY_COMMIT="0ff49d45307903fc95c3804497c6ea612312eb37"
 ARG SPEECHIFY_RAW_BASE_URL="https://raw.githubusercontent.com/wagwan-piffting-blud/Speechify"
 COPY docker/spfy/voice-manifest.txt /tmp/spfy-voice-manifest.txt
 COPY docker/dectalk/gcc14-compat.patch /tmp/dectalk-gcc14-compat.patch
@@ -358,9 +358,9 @@ ARG DECTALK_SOURCE_URL="https://github.com/dectalk/dectalk/archive/refs/tags/202
 ARG DECTALK_SOURCE_SHA256="511c845e453917eea3a353cdbe8e0401360d8992dcfadfe2e9b4b83fde168f7e"
 ARG VOICETEXT_ARCHIVE_URL="https://cdn.dondaplayer.com/WeatherRadioSuite-LIB.zip"
 ARG VOICETEXT_ARCHIVE_SHA256="441ac30ea4bf899f81896f374b330860c5e9022601ca2b3e3c8cbf89e33fa8f5"
-ARG SPEECHIFY_RELEASE_URL="https://github.com/wagwan-piffting-blud/Speechify/releases/download/2026.09.06/spfy-linux-x86_64-2026.09.06.tar.gz"
-ARG SPEECHIFY_RELEASE_SHA256="b932f76874be06e9545fbd677bb050d0d603d93519a4710a4d474db16784a6c5"
-ARG SPEECHIFY_COMMIT="698c6e137cde17815272e7090be05442bed995e9"
+ARG SPEECHIFY_RELEASE_URL="https://github.com/wagwan-piffting-blud/Speechify/releases/download/2026.12.05/spfy-linux-x86_64-2026.12.05.tar.gz"
+ARG SPEECHIFY_RELEASE_SHA256="75db5efec5c34e221459c180c690dabd1e722a7e42ac9921c621a43599043e28"
+ARG SPEECHIFY_COMMIT="0ff49d45307903fc95c3804497c6ea612312eb37"
 
 LABEL io.seasonalweather.security.profile="worker" \
       io.seasonalweather.security.user="seasonalweather:10001:10001" \

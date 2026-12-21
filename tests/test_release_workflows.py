@@ -58,8 +58,8 @@ def test_forgejo_release_publishes_images_to_harbor_and_release_assets() -> None
 def test_release_workflows_use_bootstrap_uv_after_activating_release_venv() -> None:
     setup = (
         'export PATH="$PWD/.venv-bootstrap/bin:$PATH"\n'
-        "          uv python install 3.15.2\n"
-        "          uv venv --clear --python 3.15.2 .venv-release\n"
+        "          uv python install 3.15.3\n"
+        "          uv venv --clear --python 3.15.3 .venv-release\n"
         "          . .venv-release/bin/activate\n"
         "          uv sync --frozen --active"
     )

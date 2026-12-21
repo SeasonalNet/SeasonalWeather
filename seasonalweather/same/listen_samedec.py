@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import select
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator, Optional
 
 from .decode import HEADER_RE, SAME_MAX_LOCS
+
+log = logging.getLogger("seasonalweather.same.listen_samedec")
 
 # ffmpeg emits s16le; samedec expects i16 native-endian. On x86/x64 (little-endian), this matches.
 BYTES_PER_SAMPLE = 2  # int16 mono
@@ -158,7 +161,7 @@ def _iter_pcm_chunks(
             yield data
 
 
-def _parse_same_line(line: str) -> Optional[dict]:
+def _parse_same_line(line: str) -> dict | None:
     s = (line or "").strip()
     if not s:
         return None
@@ -299,7 +302,7 @@ def listen_stream(
     idle_bytes_seconds: float = 45.0,
     *,
     once: bool = False,
-    exit_on_eof: Optional[bool] = None,
+    exit_on_eof: bool | None = None,
     start_delay_s: float = DEFAULT_START_DELAY_S,
     confidence: float = DEFAULT_CONFIDENCE,
     samedec_bin: str = DEFAULT_SAMEDEC_BIN,
@@ -342,7 +345,7 @@ def listen_stream(
             emitted_counter = [0]
 
             if debug:
-                print(f"[same_listen_samedec] ffmpeg started for {url} @ {sr}Hz", file=sys.stderr, flush=True)
+                log.debug("ffmpeg started for %s @ %sHz", url, sr)
 
             chunk_bytes = 16384
 
@@ -377,7 +380,7 @@ def listen_stream(
 
             # ffmpeg ended (EOF) or proc exited
             if debug:
-                print("[same_listen_samedec] ffmpeg EOF / stream ended", file=sys.stderr, flush=True)
+                log.debug("ffmpeg EOF / stream ended")
 
             # Signal EOF to samedec and drain anything it already decoded
             try:
@@ -412,13 +415,13 @@ def listen_stream(
 
         except KeyboardInterrupt:
             if debug:
-                print("[same_listen_samedec] KeyboardInterrupt, exiting.", file=sys.stderr, flush=True)
+                log.debug("KeyboardInterrupt, exiting.")
             return
         except SystemExit:
             # allow clean exit on BrokenPipe to stdout
             return
         except Exception as e:
-            print(f"[same_listen_samedec] ERROR: {e!r} (restarting)", file=sys.stderr, flush=True)
+            log.error("ERROR: %r (restarting)", e)
         finally:
             for p in (sd, ff):
                 if p is None:
@@ -473,6 +476,12 @@ def main() -> None:
     )
 
     args = ap.parse_args()
+
+    logging.basicConfig(
+        stream=sys.stderr,
+        level=logging.DEBUG if args.debug else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
 
     listen_stream(
         url=args.url,

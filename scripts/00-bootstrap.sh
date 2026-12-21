@@ -411,15 +411,15 @@ log "Creating Python venv"
 if [[ ! -x /opt/seasonalweather/.uv-bootstrap/bin/uv ]]; then
   python3 -m venv /opt/seasonalweather/.uv-bootstrap
 fi
-/opt/seasonalweather/.uv-bootstrap/bin/python -m pip install --upgrade pip uv==0.13.8
-/opt/seasonalweather/.uv-bootstrap/bin/uv python install 3.15.2
-PYTHON_VERSION=3.15.2
+/opt/seasonalweather/.uv-bootstrap/bin/python -m pip install --upgrade pip uv==0.14.0
+/opt/seasonalweather/.uv-bootstrap/bin/uv python install 3.15.3
+PYTHON_VERSION=3.15.3
 if [[ "${SEASONAL_PIPER:-0}" == "1" ]]; then
-  PYTHON_VERSION=3.14.10
+  PYTHON_VERSION=3.14.11
   /opt/seasonalweather/.uv-bootstrap/bin/uv python install "${PYTHON_VERSION}"
 fi
 /opt/seasonalweather/.uv-bootstrap/bin/uv venv --clear --python "${PYTHON_VERSION}" /opt/seasonalweather/venv
-/opt/seasonalweather/venv/bin/python -m pip install --upgrade pip uv==0.13.8
+/opt/seasonalweather/venv/bin/python -m pip install --upgrade pip uv==0.14.0
 cd /opt/seasonalweather/app
 if [[ "${SEASONAL_PIPER:-0}" == "1" ]]; then
   log "Installing Piper Python TTS stack"

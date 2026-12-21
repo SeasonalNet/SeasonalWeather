@@ -10,9 +10,9 @@ from __future__ import annotations
 #      MMMMMMMMMMM                                                Seasonal_Currency      MMMMMMMMMMM                                                            .88
 #                                                                                                                                                           d8888P.
 # =========================================================================================
-
 import argparse
 import json
+import logging
 import math
 import os
 import select
@@ -20,12 +20,14 @@ import subprocess
 import sys
 import time
 from array import array
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict
-from typing import Iterable, Iterator
 
 from . import decode as sd
 
 DecodedSAME = sd.DecodedSAME
+
+log = logging.getLogger("seasonalweather.same.listen")
 
 
 def decode_same_from_samples(
@@ -57,11 +59,11 @@ def decode_same_from_samples(
     best = None
     best_conf = -1.0
 
-    for (rs, re_) in regions:
+    for rs, re_ in regions:
         rs2 = max(0, rs - int(sr * 0.25))
         re2 = min(n, re_ + int(sr * 0.05))
 
-        last_accept = -10**9
+        last_accept = -(10**9)
         for start in range(rs2, re2, fine_step):
             if start - last_accept < int(spb * 8):
                 continue
@@ -156,7 +158,9 @@ def _spawn_ffmpeg(url: str, sr: int, debug: bool = False) -> subprocess.Popen:
     )
 
 
-def _iter_pcm_chunks(proc: subprocess.Popen, chunk_bytes: int, *, idle_timeout_seconds: float = 45.0) -> Iterator[bytes]:
+def _iter_pcm_chunks(
+    proc: subprocess.Popen, chunk_bytes: int, *, idle_timeout_seconds: float = 45.0
+) -> Iterator[bytes]:
     """
     Yields aligned PCM chunks, and restarts ffmpeg if it goes silent (no stdout bytes).
     """
@@ -239,7 +243,7 @@ def listen_stream(
             proc = _spawn_ffmpeg(url, sr, debug=debug)
 
             if debug:
-                print(f"[same_listen] ffmpeg started for {url} @ {sr}Hz", file=sys.stderr, flush=True)
+                log.debug("ffmpeg started for %s @ %sHz", url, sr)
 
             buf = array("f")
             base_idx = 0
@@ -318,14 +322,14 @@ def listen_stream(
                     frame_cursor += hop_len
 
             if debug:
-                print("[same_listen] ffmpeg EOF / stream ended, restarting soon...", file=sys.stderr, flush=True)
+                log.debug("ffmpeg EOF / stream ended, restarting soon...")
 
         except KeyboardInterrupt:
             if debug:
-                print("[same_listen] KeyboardInterrupt, exiting.", file=sys.stderr, flush=True)
+                log.debug("KeyboardInterrupt, exiting.")
             return
         except Exception as e:
-            print(f"[same_listen] ERROR: {e!r} (restarting)", file=sys.stderr, flush=True)
+            log.error("ERROR: %r (restarting)", e)
         finally:
             if proc is not None:
                 try:
@@ -352,8 +356,16 @@ def main() -> None:
     ap.add_argument("--jsonl", action="store_true", help="Emit JSON lines (one per decode)")
     ap.add_argument("--debug", action="store_true", help="More stderr logging")
     ap.add_argument("--min-preamble-bytes", type=int, default=12, help="Min AB bytes required to accept a preamble")
-    ap.add_argument("--idle-bytes", type=float, default=45.0, help="Restart ffmpeg if no PCM bytes arrive for this many seconds")
+    ap.add_argument(
+        "--idle-bytes", type=float, default=45.0, help="Restart ffmpeg if no PCM bytes arrive for this many seconds"
+    )
     args = ap.parse_args()
+
+    logging.basicConfig(
+        stream=sys.stderr,
+        level=logging.DEBUG if args.debug else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
 
     listen_stream(
         url=args.url,

@@ -57,6 +57,7 @@ points to the detailed contracts.
 - [Segment registry](segment-registry.md)
 - [Segment behavior](p1-20-segments.md)
 - [Derived broadcast facts](p5-03-broadcast-facts.md)
+- [Optional forecast and alert narration](p5-04-audible-enrichment.md)
 - [Formatter subsystem](formatter-subsystem.md)
 - [NWWS source adapter](nwws-source-adapter.md)
 - [OFFNT2](offnt2.md)

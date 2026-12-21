@@ -32,7 +32,7 @@ jobs:
           ref: ${{ forge.ref }}
       - name: Prepare runner-provided Docker
         shell: bash
-        run: bash ./tools/ci/bootstrap_docker.sh
+        run: umask 0022 && bash ./tools/ci/bootstrap_docker.sh
       - name: Cache Python packages
         uses: actions/cache@v4
         continue-on-error: true
@@ -43,29 +43,31 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-uv-
       - name: Install release tooling
         run: |
+          umask 0022
           apt-get update
           apt-get install -y --no-install-recommends build-essential ca-certificates cmake make python3 python3-venv python3-pip
           python3 -m venv .venv-bootstrap
-          .venv-bootstrap/bin/python -m pip install --upgrade pip uv==0.13.8
+          .venv-bootstrap/bin/python -m pip install --upgrade pip uv==0.14.0
           export PATH="$PWD/.venv-bootstrap/bin:$PATH"
-          uv python install 3.15.2
-          uv venv --clear --python 3.15.2 .venv-release
+          uv python install 3.15.3
+          uv venv --clear --python 3.15.3 .venv-release
           . .venv-release/bin/activate
           uv sync --frozen --active --group controller --group worker-runtime --group dev
           make release-artifacts SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
           test -n "$(find dist/release -maxdepth 1 -type f -print -quit)"
       - name: Trust the SeasonalNet Harbor CA
-        run: update-ca-certificates
+        run: umask 0022 && update-ca-certificates
       - name: Log in to Harbor
         env:
           HARBOR_CI_USERNAME: ${{ secrets.HARBOR_CI_USERNAME }}
           HARBOR_CI_PASSWORD: ${{ secrets.HARBOR_CI_PASSWORD }}
-        run: printf '%s' "$HARBOR_CI_PASSWORD" | docker login registry.lan.seasonalnet.org --username "$HARBOR_CI_USERNAME" --password-stdin
+        run: umask 0022 && printf '%s' "$HARBOR_CI_PASSWORD" | docker login registry.lan.seasonalnet.org --username "$HARBOR_CI_USERNAME" --password-stdin
       - name: Build and publish Harbor images
         env:
           IMAGE_REPOSITORY_BASE: registry.lan.seasonalnet.org/seasonalnet/seasonalweather
           IMAGE_TAG: ${{ forge.ref_name }}
         run: |
+          umask 0022
           . .venv-release/bin/activate
           source_date_epoch="$(git show -s --format=%ct HEAD)"
           make PYTHON=.venv-release/bin/python TARGET_PLATFORM=linux/amd64 \

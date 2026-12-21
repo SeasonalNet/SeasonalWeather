@@ -24,6 +24,7 @@ jobs:
 
       - name: Install Gitleaks
         run: |
+          umask 0022
           set -eu
           apt-get update
           apt-get install -y curl ca-certificates tar
@@ -33,6 +34,7 @@ jobs:
 
       - name: Scan for secrets
         run: |
+          umask 0022
           set -eu
           test -f .gitleaks.toml
           gitleaks dir . --config .gitleaks.toml --redact --verbose --no-banner
