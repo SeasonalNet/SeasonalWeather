@@ -58,6 +58,7 @@ points to the detailed contracts.
 - [Segment behavior](p1-20-segments.md)
 - [Derived broadcast facts](p5-03-broadcast-facts.md)
 - [Optional forecast and alert narration](p5-04-audible-enrichment.md)
+- [Observation, marine, river, and post-event enrichment](p5-05-environmental-enrichment.md)
 - [Formatter subsystem](formatter-subsystem.md)
 - [NWWS source adapter](nwws-source-adapter.md)
 - [OFFNT2](offnt2.md)
