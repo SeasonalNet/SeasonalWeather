@@ -19,10 +19,10 @@ protected regardless of age. The retention interval is only a crash/race
 grace after no durable reference remains; the legacy soft-cap setting does not
 override a reference or that grace.
 
-The `spfy` worker is pinned to upstream release `2026.09.06`, commit
-`698c6e137cde17815272e7090be05442bed995e9`, with the Linux x86_64 release
+The `spfy` worker is pinned to upstream release `2026.12.05`, commit
+`0ff49d45307903fc95c3804497c6ea612312eb37`, with the Linux x86_64 release
 archive SHA-256
-`b932f76874be06e9545fbd677bb050d0d603d93519a4710a4d474db16784a6c5`.
+`75db5efec5c34e221459c180c690dabd1e722a7e42ac9921c621a43599043e28`.
 The upstream project remains under its shipped GPL-3.0 license and resource
 layout. SeasonalWeather passes the configured local rate through `SPFY_RATE`;
 SSML and inline `\\!` controls remain interpreted by the pinned engine.
