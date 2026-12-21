@@ -37,10 +37,16 @@ class _Connection:
         server_version = 160000
 
     info = _Info()
-    pgconn = SimpleNamespace(ssl_in_use=True)
 
     def __init__(
-        self, *, postgis=True, spatial_reference=True, ownership=("seasonal", "seasonal"), privileges=(True, True, True)
+        self,
+        *,
+        postgis=True,
+        spatial_reference=True,
+        ownership=("seasonal", "seasonal"),
+        privileges=(True, True, True),
+        ssl_in_use=True,
+        server_epoch=1_753_000_000.0,
     ):
         self.operations: list[str] = []
         self.rollbacks = 0
@@ -49,6 +55,8 @@ class _Connection:
         self.spatial_reference = spatial_reference
         self.ownership = ownership
         self.privileges = privileges
+        self.pgconn = SimpleNamespace(ssl_in_use=ssl_in_use)
+        self.server_epoch = server_epoch
 
     def execute(self, operation, _parameters=None):
         self.operations.append(operation)
@@ -67,7 +75,7 @@ class _Connection:
         if "pg_extension" in operation:
             return self._probe(self.postgis)
         if "EXTRACT(EPOCH FROM clock_timestamp())" in operation:
-            return _Cursor((1_753_000_000.0,))
+            return _Cursor((self.server_epoch,))
         if "spatial_ref_sys" in operation:
             return self._probe(self.spatial_reference)
         if "SELECT value FROM" in operation:
@@ -175,6 +183,39 @@ def test_successful_preflight_checks_transaction_and_closes_connection(monkeypat
     }
     assert "CREATE TEMP TABLE" in " ".join(connection.operations)
     assert connection.rollbacks >= 2
+    assert connection.closed is True
+
+
+@pytest.mark.parametrize(
+    ("connection", "check_name"),
+    [
+        (_Connection(ssl_in_use=False), "tls_policy"),
+        (_Connection(server_epoch=1_753_000_006.0), "clock_divergence"),
+    ],
+)
+def test_transport_and_clock_failures_degrade_optional_archive(monkeypatch, connection, check_name):
+    cfg = _configuration(monkeypatch)
+    cfg = replace(
+        cfg,
+        network=replace(
+            cfg.network, postgresql=replace(cfg.network.postgresql, enabled=True, database="seasonalweather")
+        ),
+    )
+    sink = _Sink()
+    preflight = PostgresPreflight(
+        configuration=cfg.database.postgres,
+        network=cfg.network.postgresql,
+        connector=cast(PostgresConnector, cast(object, _Connector(connection))),
+        clock=lambda: dt.datetime.fromtimestamp(1_753_000_000.0, tz=dt.UTC),
+        diagnostic_sink=sink,
+        migrate=lambda: pytest.fail("Failed prerequisite must prevent automatic migration"),
+    )
+
+    result = asyncio.run(preflight.run())
+
+    assert result.state is PostgresPreflightState.UNAVAILABLE
+    assert [failure.name for failure in result.failures] == [check_name]
+    assert [call["code"] for call in sink.calls] == ["SWDB3001"]
     assert connection.closed is True
 
 
