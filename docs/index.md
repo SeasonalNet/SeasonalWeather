@@ -59,6 +59,7 @@ points to the detailed contracts.
 - [Derived broadcast facts](p5-03-broadcast-facts.md)
 - [Optional forecast and alert narration](p5-04-audible-enrichment.md)
 - [Observation, marine, river, and post-event enrichment](p5-05-environmental-enrichment.md)
+- [Cycle composition policy and geographic profiles](p5-06-cycle-policy.md)
 - [Formatter subsystem](formatter-subsystem.md)
 - [NWWS source adapter](nwws-source-adapter.md)
 - [OFFNT2](offnt2.md)

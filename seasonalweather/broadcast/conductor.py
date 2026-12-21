@@ -35,7 +35,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, AsyncContextManager
 from zoneinfo import ZoneInfo
@@ -43,9 +43,10 @@ from zoneinfo import ZoneInfo
 from ..alerts.active import AlertTracker
 from ..alerts.focus import AlertFocusPolicy, alert_holds_focus
 from ..diagnostics.bindings import FOUNDATION_CODES
-from ..liquidsoap_telnet import LiquidsoapTelnet
 from ..jobs.worker_client import SynthesisClient
+from ..liquidsoap_telnet import LiquidsoapTelnet
 from ..tts.audio import concat_wavs, wav_duration_seconds, write_silence_wav
+from .cycle_policy import compose_cycle, metadata_from_registry_definition
 from .segment_registry import DEFAULT_SEGMENT_REGISTRY, ResolvedSegmentRegistry, SegmentBuilderKind
 from .segment_store import SegmentStore, segment_entry_eligible_to_air
 
@@ -570,6 +571,30 @@ class CycleConductor:
             )
         return keys, insert_cache, runtime_items
 
+    def _policy_static_order(self, static_order: tuple[str, ...], *, now: float, focus: bool) -> tuple[str, ...]:
+        candidates = []
+        for key in static_order:
+            definition = self._registry.get(key)
+            if definition is None:
+                continue
+            metadata = metadata_from_registry_definition(definition)
+            last_aired = self._last_pushed_at.get(key)
+            if last_aired is not None:
+                metadata = replace(
+                    metadata,
+                    last_aired_at=dt.datetime.fromtimestamp(last_aired, dt.UTC).isoformat(),
+                )
+            candidates.append(metadata)
+        if not candidates:
+            return static_order
+        composition = compose_cycle(
+            candidates,
+            now=dt.datetime.fromtimestamp(now, dt.UTC),
+            focus=focus,
+            history_available=bool(self._last_pushed_at),
+        )
+        return composition.selected_keys
+
     def _project_cycle_order(
         self,
         *,
@@ -652,7 +677,8 @@ class CycleConductor:
             focus=focus,
             previously_focused=self._focus_mode_active,
         )
-        static_order = tuple(self._registry.static_order(focus=focus))
+        registry_static_order = tuple(self._registry.static_order(focus=focus))
+        static_order = self._policy_static_order(registry_static_order, now=now, focus=focus)
         now_iso = _rotation_now_iso(now)
         order, insert_cache, runtime_items = self._project_cycle_order(
             now=now,

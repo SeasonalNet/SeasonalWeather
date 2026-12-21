@@ -11,6 +11,7 @@ from typing import Any, cast
 from ..commands import CommandStore
 from ..commands.contracts import CommandRecord, CommandStatus, CommandType
 from ..lifecycle import TaskSupervisor
+from .cycle_policy import metadata_from_registry_definition
 from .segment_builders import sanitize_error
 from .segment_refresher import SegmentRefreshCancelled
 from .segment_registry import ResolvedSegmentRegistry
@@ -73,6 +74,13 @@ class SegmentApplicationService:
     def _iso(value: str | None) -> str | None:
         return value[:64] if value else None
 
+    @staticmethod
+    def _policy_projection(definition: Any) -> dict[str, Any]:
+        metadata = metadata_from_registry_definition(definition)
+        values = asdict(metadata)
+        values["priority_class"] = metadata.priority_class.value
+        return values
+
     def _entry_projection(self, registry: ResolvedSegmentRegistry, resolved: Any) -> dict[str, Any]:
         definition = resolved.definition
         entry: SegmentEntry | None = self._store.get(definition.key)
@@ -89,6 +97,7 @@ class SegmentApplicationService:
             "refresh_cadence_seconds": definition.refresh_cadence_seconds,
             "maximum_age_seconds": definition.max_age_seconds,
             "minimum_air_interval_seconds": definition.minimum_air_interval_seconds,
+            "policy": self._policy_projection(definition),
             "freshness": "placeholder" if placeholder else ("stale" if stale else "fresh"),
             "stale": stale,
             "placeholder": placeholder,
@@ -148,8 +157,14 @@ class SegmentApplicationService:
             mode = self._mode()
         return {
             "mode": mode or "",
-            "normal": [{"key": key, "title": registry.title_for(key)} for key in registry.static_order(focus=False)],
-            "focus": [{"key": key, "title": registry.title_for(key)} for key in registry.static_order(focus=True)],
+            "normal": [
+                {"key": key, "title": registry.title_for(key), "policy": self._policy_projection(registry.get(key))}
+                for key in registry.static_order(focus=False)
+            ],
+            "focus": [
+                {"key": key, "title": registry.title_for(key), "policy": self._policy_projection(registry.get(key))}
+                for key in registry.static_order(focus=True)
+            ],
             "dynamic": {"alerts": True, "scheduled_inserts": True},
         }
 
@@ -242,6 +257,7 @@ class SegmentApplicationService:
             "placeholder": projection["placeholder"],
             "last_aired": projection["provenance"].get("last_aired"),
             "next_eligible_airtime": next_eligible,
+            "policy": projection["policy"],
         }
 
     async def accept_refresh(

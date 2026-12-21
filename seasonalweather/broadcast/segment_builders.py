@@ -11,12 +11,11 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import re
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-if TYPE_CHECKING:
-    from .cycle import CycleContext, CycleSegment
+from .cycle_policy import SegmentCandidateMetadata
 
 _MAX_FIELD = 256
 _HASH_RE = re.compile(r"^[a-f0-9]{64}$")
@@ -194,7 +193,7 @@ class SegmentProvenance:
 @dataclass(frozen=True)
 class SegmentBuildInput:
     key: str
-    context: CycleContext
+    context: Any
     station_name: str
     service_area_name: str
     disclaimer: str
@@ -208,6 +207,7 @@ class SegmentCandidate:
     title: str
     text: str
     provenance: SegmentProvenance = SegmentProvenance()
+    metadata: SegmentCandidateMetadata = SegmentCandidateMetadata()
 
     def __post_init__(self) -> None:
         if not self.key.strip() or not self.title.strip():
@@ -216,11 +216,15 @@ class SegmentCandidate:
         if not normalized_text:
             raise ValueError("segment candidate text must be non-empty")
         object.__setattr__(self, "text", normalized_text)
+        if not self.metadata.segment_key:
+            object.__setattr__(self, "metadata", replace(self.metadata, segment_key=self.key))
+        elif self.metadata.segment_key != self.key:
+            raise ValueError("segment candidate metadata key must match candidate key")
 
     @classmethod
     def from_cycle_segment(
         cls,
-        segment: CycleSegment,
+        segment: Any,
         *,
         source_name: str | None = "nws",
         product_type: str | None = None,
@@ -228,6 +232,7 @@ class SegmentCandidate:
         fetched_at: dt.datetime | None = None,
         source_reference: str | None = None,
         evidence: SegmentSourceEvidence | None = None,
+        metadata: SegmentCandidateMetadata | None = None,
     ) -> SegmentCandidate:
         source = evidence
         if source is not None:
@@ -240,6 +245,7 @@ class SegmentCandidate:
             key=segment.key,
             title=segment.title,
             text=segment.text,
+            metadata=metadata or SegmentCandidateMetadata(segment_key=segment.key),
             provenance=SegmentProvenance(
                 source_name=source_name,
                 product_identifier=source.product_identifier if source is not None else None,

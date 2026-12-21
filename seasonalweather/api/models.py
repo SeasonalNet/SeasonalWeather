@@ -281,6 +281,23 @@ class CommandSnapshot(ApiModel):
     error: dict[str, Any] | None = None
 
 
+class SegmentPolicySnapshot(ApiModel):
+    segment_key: str
+    priority_class: str
+    valid_until: str | None = None
+    last_changed_at: str | None = None
+    last_aired_at: str | None = None
+    minimum_air_interval: float
+    maximum_air_interval: float | None = None
+    geographic_relevance: float
+    change_magnitude: float
+    duration_seconds: float
+    focus_mode_eligible: bool
+    repetition_key: str | None = None
+    distinct_hazard_key: str | None = None
+    repeat_suppression_seconds: float
+
+
 class SegmentSnapshot(ApiModel):
     key: str
     title: str
@@ -291,6 +308,7 @@ class SegmentSnapshot(ApiModel):
     refresh_cadence_seconds: int
     maximum_age_seconds: int
     minimum_air_interval_seconds: int
+    policy: SegmentPolicySnapshot
     freshness: Literal["fresh", "stale", "placeholder"]
     stale: bool
     placeholder: bool
@@ -303,10 +321,16 @@ class SegmentListResponse(ApiModel):
     segments: list[SegmentSnapshot]
 
 
+class CyclePlanEntry(ApiModel):
+    key: str
+    title: str
+    policy: SegmentPolicySnapshot
+
+
 class CyclePlanResponse(ApiModel):
     mode: str
-    normal: list[dict[str, str]]
-    focus: list[dict[str, str]]
+    normal: list[CyclePlanEntry]
+    focus: list[CyclePlanEntry]
     dynamic: dict[str, bool]
 
 

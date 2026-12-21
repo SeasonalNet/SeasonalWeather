@@ -4,9 +4,10 @@ import datetime as dt
 import json
 import os
 import re
-from pathlib import Path
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, cast
+from pathlib import Path
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -14,16 +15,16 @@ import httpx2
 from ..alerts.active import ActiveAlert
 from ..alerts.nws_api import NWSApi, NWSProduct
 from ..tts.preprocess import clean_for_tts, verbalize_url
+from .cycle_policy import compose_cycle, metadata_from_registry_definition
 from .formatters import (
     ObsPressureCache,
+    Offnt2Product,
     RwrProduct,
-    asos_to_rwr_station,
     build_asos_obs_text,
     build_marine_obs_text,
     build_rwr_obs_text,
-    Offnt2Product,
-    parse_rwr,
     parse_offnt2_product,
+    parse_rwr,
     render_offnt2,
 )
 from .segment_builders import SegmentBuildInput, SegmentCandidate, SegmentSourceEvidence
@@ -226,7 +227,7 @@ def _scrub_cwf_product_text(text: str) -> str:
     }
     _dir_re = re.compile(r"\b(NNW|NNE|SSW|SSE|NW|NE|SW|SE|N|S|E|W)\b")
 
-    out: List[str] = []
+    out: list[str] = []
     for raw_ln in (text or "").replace("\r", "").splitlines():
         ln = raw_ln.strip()
 
@@ -370,7 +371,7 @@ _FIPS_TO_POSTAL = {
 }
 
 
-def _areas_from_same_fips(same_fips_all: List[str]) -> List[str]:
+def _areas_from_same_fips(same_fips_all: list[str]) -> list[str]:
     """
     Derive NWS CAP 'area=' state list from our configured SAME/FIPS allowlist.
 
@@ -462,7 +463,7 @@ def _last_complete_sentence(text: str) -> str:
     return text[:end].rstrip() if end else ""
 
 
-def _trim_chars(text: str, max_chars: Optional[int]) -> str:
+def _trim_chars(text: str, max_chars: int | None) -> str:
     s = (text or "").strip()
     if not s:
         return ""
@@ -520,11 +521,11 @@ def _extract_afd_synopsis(raw: str) -> str:
 @dataclass
 class CycleContext:
     mode: str  # "normal" | "heightened"
-    last_heightened_ago: Optional[str]
-    last_product_desc: Optional[str]
+    last_heightened_ago: str | None
+    last_product_desc: str | None
     health_mode: str = "normal"
-    health_notice: Optional[str] = None
-    health_status_line: Optional[str] = None
+    health_notice: str | None = None
+    health_status_line: str | None = None
     health_detached_loop_only: bool = False
     active_alerts: tuple[ActiveAlert, ...] = ()
     cwf_synopsis: str | None = None
@@ -672,12 +673,12 @@ _DOW_FULL = {
 # _parse_kv_env removed — obs aliases now come from CycleBuilder constructor.
 
 
-def _parse_kv_env(key: str) -> Dict[str, str]:
+def _parse_kv_env(key: str) -> dict[str, str]:
     """Legacy shim — kept so any callers outside CycleBuilder still compile."""
     raw = (os.environ.get(key, "") or "").strip()
     if not raw:
         return {}
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     parts = re.split(r"[;,]", raw)
     for p in parts:
         s = p.strip()
@@ -696,7 +697,7 @@ def _parse_kv_env(key: str) -> Dict[str, str]:
     return out
 
 
-def _hwo_issued_phrase(raw: str) -> Optional[str]:
+def _hwo_issued_phrase(raw: str) -> str | None:
     """
     Pull "Issued at ..." from the product header line like:
       1002 AM EST Thu Mar 5 2026
@@ -732,8 +733,8 @@ def _simplify_hwo(raw: str) -> str:
     issued = _hwo_issued_phrase(raw)
     cleaned = _scrub_nws_product_text(clean_for_tts(raw))
 
-    sections: Dict[str, List[str]] = {"day1": [], "day2to7": [], "spotter": []}
-    cur: Optional[str] = None
+    sections: dict[str, list[str]] = {"day1": [], "day2to7": [], "spotter": []}
+    cur: str | None = None
 
     for ln in cleaned.splitlines():
         s = ln.strip()
@@ -765,9 +766,9 @@ def _simplify_hwo(raw: str) -> str:
         if cur:
             sections[cur].append(s)
 
-    def dedupe(lines: List[str]) -> List[str]:
+    def dedupe(lines: list[str]) -> list[str]:
         seen: set[str] = set()
-        out: List[str] = []
+        out: list[str] = []
         for x in lines:
             key = x.strip().lower()
             if not key or key in seen:
@@ -780,7 +781,7 @@ def _simplify_hwo(raw: str) -> str:
     day2 = dedupe(sections["day2to7"])
     spot = dedupe(sections["spotter"])
 
-    parts: List[str] = []
+    parts: list[str] = []
     if issued:
         parts.append(issued)
 
@@ -800,7 +801,7 @@ def _spc_threats_phrase(torn_prob: int, hail_prob: int, wind_prob: int, *, sever
 
     Probabilities are typically percent (e.g., 2, 5, 15, 30).
     """
-    threats: List[str] = []
+    threats: list[str] = []
 
     if torn_prob >= 2:
         threats.append("a few tornadoes")
@@ -823,14 +824,44 @@ def _spc_threats_phrase(torn_prob: int, hail_prob: int, wind_prob: int, *, sever
     return "Isolated severe storms"
 
 
+def _compose_policy_segments(
+    registry: ResolvedSegmentRegistry,
+    candidates: Sequence[SegmentCandidate],
+    *,
+    now: dt.datetime,
+    focus: bool,
+) -> list[CycleSegment]:
+    policy_candidates: list[SegmentCandidate] = []
+    for candidate in candidates:
+        definition = registry.get(candidate.key)
+        if definition is not None:
+            policy_candidates.append(replace(candidate, metadata=metadata_from_registry_definition(definition)))
+    composition = compose_cycle(
+        policy_candidates,
+        metadata=lambda candidate: candidate.metadata,
+        now=now,
+        focus=focus,
+        history_available=False,
+    )
+    candidate_by_key = {candidate.key: candidate for candidate in policy_candidates}
+    return [
+        CycleSegment(
+            candidate_by_key[item.segment_key].key,
+            candidate_by_key[item.segment_key].title,
+            candidate_by_key[item.segment_key].text,
+        )
+        for item in composition.selected
+    ]
+
+
 class CycleBuilder:
     def __init__(
         self,
         api: NWSApi,
         tz_name: str,
-        obs_stations: List[str],
-        reference_points: List[Tuple[float, float, str]],
-        same_fips_all: List[str],
+        obs_stations: list[str],
+        reference_points: list[tuple[float, float, str]],
+        same_fips_all: list[str],
         cycle_cfg=None,
         registry: ResolvedSegmentRegistry | None = None,
         work_dir: str | None = None,
@@ -854,12 +885,12 @@ class CycleBuilder:
         )
 
         # Observation station naming
-        self._obs_aliases: Dict[str, str] = dict(cycle_cfg.obs.aliases) if cycle_cfg else {}
-        self._obs_name_cache: Dict[str, str] = {}
+        self._obs_aliases: dict[str, str] = dict(cycle_cfg.obs.aliases) if cycle_cfg else {}
+        self._obs_name_cache: dict[str, str] = {}
 
         # caches for SPC/CWA lookups (best-effort)
-        self._wfo_geom_cache: Dict[str, Dict[str, Any]] = {}
-        self._arcgis_layer_cache: Dict[str, int] = {}
+        self._wfo_geom_cache: dict[str, dict[str, Any]] = {}
+        self._arcgis_layer_cache: dict[str, int] = {}
 
         # Derive CAP "area=" list from SAME/FIPS list (keeps PA/PHI/CTP etc automatically in sync)
         self.alert_areas = _areas_from_same_fips(same_fips_all)
@@ -871,7 +902,7 @@ class CycleBuilder:
     def primary_wfo(self) -> str:
         return (getattr(self._cycle_cfg, "primary_wfo", None) or "LWX").strip().upper()
 
-    async def _fetch_station_name(self, station_id: str) -> Optional[str]:
+    async def _fetch_station_name(self, station_id: str) -> str | None:
         st = (station_id or "").strip().upper()
         if not st:
             return None
@@ -910,7 +941,7 @@ class CycleBuilder:
         self._obs_name_cache[st] = st
         return st
 
-    def _product_max_chars(self, kind: str, mode: str) -> Optional[int]:
+    def _product_max_chars(self, kind: str, mode: str) -> int | None:
         """Return per-product hard character caps.
 
         Heightened mode no longer hard-truncates products.  The conductor
@@ -958,7 +989,7 @@ class CycleBuilder:
         except Exception:
             return None
 
-    async def _fetch_product_text(self, kind: str, office: str) -> Optional[str]:
+    async def _fetch_product_text(self, kind: str, office: str) -> str | None:
         fetched = await self._fetch_product(kind, office)
         return fetched[0].product_text if fetched else None
 
@@ -1040,7 +1071,7 @@ class CycleBuilder:
 
         return None
 
-    async def _arcgis_get_json(self, url: str, params: Mapping[str, Any], timeout_s: float) -> Optional[Dict[str, Any]]:
+    async def _arcgis_get_json(self, url: str, params: Mapping[str, Any], timeout_s: float) -> dict[str, Any] | None:
         """
         ArcGIS REST helper.
 
@@ -1064,9 +1095,7 @@ class CycleBuilder:
         except Exception:
             return None
 
-    async def _arcgis_find_layer_id(
-        self, base_url: str, want_keywords: Iterable[str], timeout_s: float
-    ) -> Optional[int]:
+    async def _arcgis_find_layer_id(self, base_url: str, want_keywords: Iterable[str], timeout_s: float) -> int | None:
         """
         Fetch MapServer metadata and find the first layer whose name contains all keywords.
         Caches results per (base_url, keywords).
@@ -1093,13 +1122,13 @@ class CycleBuilder:
         layer_id: int,
         where: str,
         *,
-        geometry: Optional[Dict[str, Any]] = None,
+        geometry: dict[str, Any] | None = None,
         out_fields: str = "*",
         return_geometry: bool = False,
         timeout_s: float = 6.0,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         url = f"{base_url.rstrip('/')}/{layer_id}/query"
-        params: Dict[str, Any] = {
+        params: dict[str, Any] = {
             "f": "pjson",
             "where": where,
             "outFields": out_fields,
@@ -1118,13 +1147,13 @@ class CycleBuilder:
 
         data = await self._arcgis_get_json(url, params, timeout_s)
         feats = (data or {}).get("features") or []
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for f in feats:
             if isinstance(f, dict):
                 out.append(f)
         return out
 
-    async def _wfo_cwa_geometry(self, wfo: str, timeout_s: float) -> Optional[Dict[str, Any]]:
+    async def _wfo_cwa_geometry(self, wfo: str, timeout_s: float) -> dict[str, Any] | None:
         """
         Returns an ESRI polygon geometry (wkid 4326) for a WFO CWA, best-effort.
         """
@@ -1186,7 +1215,7 @@ class CycleBuilder:
             "TSTM": "general thunderstorm",
         }.get(c, c.lower())
 
-    async def _spc_max_risk_dn(self, day: int, wfos: List[str], timeout_s: float) -> int:
+    async def _spc_max_risk_dn(self, day: int, wfos: list[str], timeout_s: float) -> int:
         """
         Return the maximum categorical risk DN intersecting any WFO CWA.
         Best-effort: returns 0 on failure.
@@ -1261,7 +1290,7 @@ class CycleBuilder:
 
         return max_dn
 
-    async def _spc_max_prob(self, day: int, hazard: str, wfos: List[str], timeout_s: float) -> int:
+    async def _spc_max_prob(self, day: int, hazard: str, wfos: list[str], timeout_s: float) -> int:
         """
         Max probability (percent) for a hazard (tornado/hail/wind) intersecting any WFO CWA.
         Returns 0 on failure.
@@ -1318,7 +1347,7 @@ class CycleBuilder:
                     max_p = max(max_p, int(v))
         return max_p
 
-    async def _build_spc_outlook_text(self, ctx: CycleContext, now: dt.datetime) -> Optional[str]:
+    async def _build_spc_outlook_text(self, ctx: CycleContext, now: dt.datetime) -> str | None:
         """
         Optional SPC convective outlook readout (Day 1-3) scoped to configured WFO CWAs.
 
@@ -1342,7 +1371,7 @@ class CycleBuilder:
         except Exception:
             timeout_s = 6.0
 
-        lines: List[str] = []
+        lines: list[str] = []
 
         for day in range(1, days + 1):
             dn = await self._spc_max_risk_dn(day, wfos, timeout_s)
@@ -1380,7 +1409,7 @@ class CycleBuilder:
             + " ".join(lines)
         )
 
-    async def _build_cwf_text(self, ctx: CycleContext) -> Optional[str]:
+    async def _build_cwf_text(self, ctx: CycleContext) -> str | None:
         built = await self._build_cwf_text_with_evidence(ctx)
         return built[0] if built else None
 
@@ -1510,7 +1539,7 @@ class CycleBuilder:
                 return None
             stale = True
             if parsed.issuance_dt:
-                age_mins = (dt.datetime.now(tz=dt.timezone.utc) - parsed.issuance_dt).total_seconds() / 60
+                age_mins = (dt.datetime.now(tz=dt.UTC) - parsed.issuance_dt).total_seconds() / 60
                 stale = age_mins > rwr_cfg.staleness_minutes
             return None if stale else (parsed, evidence)
         except Exception:
@@ -1543,7 +1572,7 @@ class CycleBuilder:
         # Fetch ASOS observations
         name_map = dict(rwr_cfg.station_names) if rwr_cfg else {}
         anchor = sts[0] if sts else ""
-        station_obs: List[Any] = []
+        station_obs: list[Any] = []
         accepted_station: str | None = None
         accepted_properties: dict[str, Any] | None = None
         for st in sts[:max_obs]:
@@ -1616,8 +1645,8 @@ class CycleBuilder:
     async def _build_marine_obs_segment(
         self,
         ctx: CycleContext,
-        rwr_product: Optional[RwrProduct],
-    ) -> Optional[str]:
+        rwr_product: RwrProduct | None,
+    ) -> str | None:
         """
         Build the marine observations segment from the already-parsed RWR product.
         No extra API call — marine obs are a section inside the same RWR we fetched
@@ -1963,7 +1992,7 @@ class CycleBuilder:
         service_area_name: str,
         disclaimer: str,
         ctx: CycleContext,
-    ) -> List[CycleSegment]:
+    ) -> list[CycleSegment]:
         """Compatibility composer over the canonical independent builders."""
         request = SegmentBuildInput(
             key="",
@@ -1984,14 +2013,14 @@ class CycleBuilder:
 
         station_id = station_id_text(ctx, station_name, service_area_name, disclaimer)
 
-        segments: list[CycleSegment] = [
-            CycleSegment(key="id", title=self._registry.title_for("id"), text=station_id),
+        candidates: list[SegmentCandidate] = [
+            SegmentCandidate(key="id", title=self._registry.title_for("id"), text=station_id),
         ]
         health = await self.build_health_segment(request)
         if health is not None:
-            segments.append(CycleSegment(health.key, health.title, health.text))
-        segments.append(
-            CycleSegment(
+            candidates.append(health)
+        candidates.append(
+            SegmentCandidate(
                 key="status",
                 title=self._registry.title_for("status"),
                 text=self.build_status_text(ctx),
@@ -2012,10 +2041,16 @@ class CycleBuilder:
         for builder in builders:
             candidate = await builder(request)
             if candidate is not None:
-                segments.append(CycleSegment(candidate.key, candidate.title, candidate.text))
+                candidates.append(candidate)
                 if candidate.key == "cwf":
                     request = replace(request, context=replace(request.context, cwf_synopsis=candidate.text))
-        return segments
+
+        return _compose_policy_segments(
+            self._registry,
+            candidates,
+            now=dt.datetime.now(dt.UTC),
+            focus=str(getattr(ctx, "mode", "")).strip().lower() == "heightened",
+        )
 
     def _hwo_unavailable_segment(self) -> CycleSegment | None:
         if not self._registry.enabled("hwo") or not self._registry.fallback_enabled("hwo"):

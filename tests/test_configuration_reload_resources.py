@@ -199,7 +199,11 @@ def test_cycle_registry_replacement_is_prepared_and_activated_atomically(monkeyp
     assert orch.conductor._last_cycle_order == []
 
     orch.conductor._rebuild_cycle_order()
-    assert tuple(orch.conductor._cycle_order) == plan.segment_registry.static_order(focus=False)
+    assert tuple(orch.conductor._cycle_order) == orch.conductor._policy_static_order(
+        plan.segment_registry.static_order(focus=False),
+        now=0.0,
+        focus=False,
+    )
 
     plan.rollback()
     assert orch.segment_registry is old_registry
