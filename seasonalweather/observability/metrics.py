@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -11,13 +10,18 @@ from typing import final
 
 from seasonalweather.swwp.messages import WorkerTelemetry, WorkerTelemetrySample
 
+from .schema import (
+    DEFAULT_MAX_SERIES,
+    DEFAULT_RETENTION_SECONDS,
+    DEFAULT_SAMPLE_RATE,
+    DIAGNOSTIC_LABELS,
+    MeasurementPolicyError,
+    validate_diagnostic_dimensions,
+    validate_metric_label_value,
+    validate_metric_labels,
+    validate_metric_schema,
+)
 from .telemetry import TelemetryAllowlist, TelemetryRejection, default_telemetry_allowlist
-
-_NAME = re.compile(r"^[a-zA-Z_:][a-zA-Z0-9_:]{0,127}$")
-_LABEL = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
-_FORBIDDEN = re.compile(r"(?i)(password|secret|token|api[_-]?key|authorization|credential)")
-_SENSITIVE_VALUE = re.compile(r"(?i)(password|secret|token|api[_-]?key|authorization|credential)\s*=")
-_MAX_LABEL_VALUE = 128
 
 
 class MetricError(ValueError):
@@ -31,6 +35,9 @@ class MetricDefinition:
     kind: str
     labels: tuple[str, ...]
     buckets: tuple[float, ...] = ()
+    max_series: int = DEFAULT_MAX_SERIES
+    retention_seconds: int = DEFAULT_RETENTION_SECONDS
+    sample_rate: float = DEFAULT_SAMPLE_RATE
 
 
 @final
@@ -43,11 +50,49 @@ class MetricsRegistry:
         self._histograms: dict[tuple[str, tuple[tuple[str, str], ...]], tuple[list[int], float, int]] = {}
         self._lock: threading.Lock = threading.Lock()
 
-    def register_counter(self, name: str, help: str, *, labels: Iterable[str] = ()) -> None:
-        self._register(MetricDefinition(name, help, "counter", self._labels(labels)))
+    def register_counter(
+        self,
+        name: str,
+        help: str,
+        *,
+        labels: Iterable[str] = (),
+        max_series: int = DEFAULT_MAX_SERIES,
+        retention_seconds: int = DEFAULT_RETENTION_SECONDS,
+        sample_rate: float = DEFAULT_SAMPLE_RATE,
+    ) -> None:
+        self._register(
+            MetricDefinition(
+                name,
+                help,
+                "counter",
+                self._labels(labels),
+                max_series=max_series,
+                retention_seconds=retention_seconds,
+                sample_rate=sample_rate,
+            )
+        )
 
-    def register_gauge(self, name: str, help: str, *, labels: Iterable[str] = ()) -> None:
-        self._register(MetricDefinition(name, help, "gauge", self._labels(labels)))
+    def register_gauge(
+        self,
+        name: str,
+        help: str,
+        *,
+        labels: Iterable[str] = (),
+        max_series: int = DEFAULT_MAX_SERIES,
+        retention_seconds: int = DEFAULT_RETENTION_SECONDS,
+        sample_rate: float = DEFAULT_SAMPLE_RATE,
+    ) -> None:
+        self._register(
+            MetricDefinition(
+                name,
+                help,
+                "gauge",
+                self._labels(labels),
+                max_series=max_series,
+                retention_seconds=retention_seconds,
+                sample_rate=sample_rate,
+            )
+        )
 
     def register_histogram(
         self,
@@ -56,29 +101,40 @@ class MetricsRegistry:
         *,
         labels: Iterable[str] = (),
         buckets: Iterable[float] = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+        max_series: int = DEFAULT_MAX_SERIES,
+        retention_seconds: int = DEFAULT_RETENTION_SECONDS,
+        sample_rate: float = DEFAULT_SAMPLE_RATE,
     ) -> None:
-        normalized = tuple(sorted(set(float(item) for item in buckets)))
-        if not normalized or any(not math.isfinite(item) or item <= 0 for item in normalized):
-            raise MetricError("histogram buckets must be finite positive values")
-        self._register(MetricDefinition(name, help, "histogram", self._labels(labels), normalized))
+        self._register(
+            MetricDefinition(
+                name,
+                help,
+                "histogram",
+                self._labels(labels),
+                tuple(buckets),
+                max_series,
+                retention_seconds,
+                sample_rate,
+            )
+        )
 
     def inc(self, name: str, value: float = 1.0, *, labels: Mapping[str, object] | None = None) -> None:
-        if not math.isfinite(value) or value < 0:
-            raise MetricError("counter increments must be finite and non-negative")
+        normalized_value = _metric_value(value, allow_negative=False, kind="counter increment")
         definition, key = self._key(name, labels)
         if definition.kind != "counter":
             raise MetricError(f"{name} is not a counter")
         with self._lock:
-            self._values[key] = self._values.get(key, 0.0) + value
+            self._ensure_series_capacity(definition, key, self._values)
+            self._values[key] = self._values.get(key, 0.0) + normalized_value
 
     def set(self, name: str, value: float, *, labels: Mapping[str, object] | None = None) -> None:
-        if not math.isfinite(value):
-            raise MetricError("gauge values must be finite")
+        normalized_value = _metric_value(value, allow_negative=True, kind="gauge value")
         definition, key = self._key(name, labels)
         if definition.kind != "gauge":
             raise MetricError(f"{name} is not a gauge")
         with self._lock:
-            self._values[key] = value
+            self._ensure_series_capacity(definition, key, self._values)
+            self._values[key] = normalized_value
 
     def set_one_hot(self, name: str, label: str, value: str) -> None:
         """Set one labeled gauge state and remove the previously active state."""
@@ -92,27 +148,27 @@ class MetricsRegistry:
             self._values[normalized] = 1.0
 
     def observe(self, name: str, value: float, *, labels: Mapping[str, object] | None = None) -> None:
-        if not math.isfinite(value) or value < 0:
-            raise MetricError("histogram observations must be finite and non-negative")
+        normalized_value = _metric_value(value, allow_negative=False, kind="histogram observation")
         definition, key = self._key(name, labels)
         if definition.kind != "histogram":
             raise MetricError(f"{name} is not a histogram")
         with self._lock:
+            self._ensure_series_capacity(definition, key, self._histograms)
             counts, total, observations = self._histograms.get(
                 key,
                 ([0 for _ in definition.buckets], 0.0, 0),
             )
             for index, bucket in enumerate(definition.buckets):
-                if value <= bucket:
+                if normalized_value <= bucket:
                     counts[index] += 1
-            self._histograms[key] = (counts, total + value, observations + 1)
+            self._histograms[key] = (counts, total + normalized_value, observations + 1)
 
     def render(self) -> str:
         lines: list[str] = []
         with self._lock:
             for name in sorted(self._definitions):
                 definition = self._definitions[name]
-                lines.extend((f"# HELP {name} {definition.help}", f"# TYPE {name} {definition.kind}"))
+                lines.extend((f"# HELP {name} {_escape_help(definition.help)}", f"# TYPE {name} {definition.kind}"))
                 keys = sorted(key for key in self._values if key[0] == name)
                 for key in keys:
                     lines.append(f"{name}{_render_labels(key[1])} {_number(self._values[key])}")
@@ -152,24 +208,51 @@ class MetricsRegistry:
             raise MetricError("worker telemetry kind is not supported")
 
     def _register(self, definition: MetricDefinition) -> None:
-        if not _NAME.fullmatch(definition.name) or _FORBIDDEN.search(definition.name):
-            raise MetricError("metric names must be valid, bounded, and non-sensitive")
-        if not definition.help or len(definition.help) > 256:
-            raise MetricError("metric help text is required and bounded")
+        try:
+            schema = validate_metric_schema(
+                definition.name,
+                definition.kind,
+                definition.labels,
+                buckets=definition.buckets,
+                max_series=definition.max_series,
+                retention_seconds=definition.retention_seconds,
+                sample_rate=definition.sample_rate,
+            )
+        except MeasurementPolicyError as exc:
+            raise MetricError(str(exc)) from exc
+        _validate_metric_help(definition.help)
+        normalized = MetricDefinition(
+            schema.name,
+            definition.help,
+            schema.kind,
+            schema.labels,
+            schema.buckets,
+            schema.max_series,
+            schema.retention_seconds,
+            schema.sample_rate,
+        )
         with self._lock:
-            prior = self._definitions.get(definition.name)
-            if prior is not None and prior != definition:
-                raise MetricError(f"metric {definition.name} was registered with a different schema")
-            self._definitions[definition.name] = definition
+            prior = self._definitions.get(normalized.name)
+            if prior is not None and prior != normalized:
+                raise MetricError(f"metric {normalized.name} was registered with a different schema")
+            _ensure_metric_name_compatibility(normalized, self._definitions.values())
+            self._definitions[normalized.name] = normalized
 
     @staticmethod
     def _labels(labels: Iterable[str]) -> tuple[str, ...]:
-        normalized = tuple(sorted(set(labels)))
-        if len(normalized) > 8 or any(not _LABEL.fullmatch(item) for item in normalized):
-            raise MetricError("metric labels must be unique and bounded")
-        if any(_FORBIDDEN.search(item) for item in normalized):
-            raise MetricError("sensitive metric labels are not permitted")
-        return normalized
+        try:
+            return validate_metric_labels(labels)
+        except MeasurementPolicyError as exc:
+            raise MetricError(str(exc)) from exc
+
+    @staticmethod
+    def _ensure_series_capacity(
+        definition: MetricDefinition,
+        key: tuple[str, tuple[tuple[str, str], ...]],
+        values: Mapping[tuple[str, tuple[tuple[str, str], ...]], object],
+    ) -> None:
+        if key not in values and sum(item[0] == definition.name for item in values) >= definition.max_series:
+            raise MetricError(f"metric {definition.name} exceeded its cardinality limit")
 
     def _key(
         self, name: str, labels: Mapping[str, object] | None
@@ -224,13 +307,16 @@ class WorkerTelemetryMetricsPort:
             except (MetricError, TelemetryRejection) as exc:
                 rejected += 1
                 reasons.add(getattr(exc, "reason", "metric_rejected"))
-                self.registry.inc(
-                    "seasonalweather_worker_telemetry_rejected_total",
-                    labels={
-                        "reason": getattr(exc, "reason", "metric_rejected")[:64],
-                        **worker_labels,
-                    },
-                )
+                try:
+                    self.registry.inc(
+                        "seasonalweather_worker_telemetry_rejected_total",
+                        labels={
+                            "reason": getattr(exc, "reason", "metric_rejected")[:64],
+                            **worker_labels,
+                        },
+                    )
+                except MetricError:
+                    reasons.add("rejection_metric_unavailable")
             else:
                 accepted += 1
         summary = "accepted" if not rejected else f"accepted={accepted};rejected={rejected}"
@@ -239,8 +325,42 @@ class WorkerTelemetryMetricsPort:
         return accepted, rejected, summary
 
 
+def _validate_metric_help(value: object) -> None:
+    if not isinstance(value, str) or not value or len(value) > 256:
+        raise MetricError("metric help text is required, printable, and bounded")
+    if any(not character.isprintable() for character in value):
+        raise MetricError("metric help text is required, printable, and bounded")
+
+
+def _ensure_metric_name_compatibility(
+    definition: MetricDefinition,
+    existing: Iterable[MetricDefinition],
+) -> None:
+    emitted_names = _emitted_metric_names(definition)
+    for prior in existing:
+        if prior.name != definition.name and emitted_names.intersection(_emitted_metric_names(prior)):
+            raise MetricError(f"metric {definition.name} conflicts with emitted metric names")
+
+
 def _escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def _escape_help(value: str) -> str:
+    return value.replace("\\", "\\\\")
+
+
+def _emitted_metric_names(definition: MetricDefinition) -> frozenset[str]:
+    if definition.kind == "histogram":
+        return frozenset(
+            {
+                definition.name,
+                f"{definition.name}_bucket",
+                f"{definition.name}_count",
+                f"{definition.name}_sum",
+            }
+        )
+    return frozenset({definition.name})
 
 
 def _render_labels(labels: tuple[tuple[str, str], ...]) -> str:
@@ -257,13 +377,34 @@ def _normalize_metric_label_values(
         raise MetricError(f"labels for {definition.name} must be exactly {definition.labels}")
     normalized: list[tuple[str, str]] = []
     for key in definition.labels:
-        value = str(values[key])
-        if not value or len(value) > _MAX_LABEL_VALUE or any(ord(char) < 0x20 for char in value):
-            raise MetricError("metric label values must be printable and bounded")
-        if _FORBIDDEN.search(key) or _SENSITIVE_VALUE.search(value):
-            raise MetricError("sensitive metric labels are not permitted")
+        try:
+            value = validate_metric_label_value(key, values[key])
+        except MeasurementPolicyError as exc:
+            raise MetricError(str(exc)) from exc
         normalized.append((key, value))
+    normalized_values = dict(normalized)
+    if set(DIAGNOSTIC_LABELS).issubset(normalized_values):
+        try:
+            validate_diagnostic_dimensions(
+                normalized_values["diagnostic_namespace"],
+                normalized_values["diagnostic_class"],
+                normalized_values["diagnostic_code"],
+            )
+        except MeasurementPolicyError as exc:
+            raise MetricError(str(exc)) from exc
     return tuple(normalized)
+
+
+def _metric_value(value: float, *, allow_negative: bool, kind: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise MetricError(f"{kind}s must be finite" + ("" if allow_negative else " and non-negative"))
+    try:
+        normalized = float(value)
+    except OverflowError as exc:
+        raise MetricError(f"{kind}s must be finite" + ("" if allow_negative else " and non-negative")) from exc
+    if not math.isfinite(normalized) or (not allow_negative and normalized < 0):
+        raise MetricError(f"{kind}s must be finite" + ("" if allow_negative else " and non-negative"))
+    return normalized
 
 
 def _number(value: float) -> str:

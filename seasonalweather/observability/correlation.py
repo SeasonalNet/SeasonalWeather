@@ -8,7 +8,8 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import final
 
-_MAX_VALUE = 128
+from .schema import MAX_CORRELATION_FIELDS, MeasurementPolicyError, validate_correlation_value
+
 _FIELDS: ContextVar[dict[str, str] | None] = ContextVar("seasonalweather_correlation", default=None)
 _ALLOWED = frozenset(
     {
@@ -32,10 +33,10 @@ _ALLOWED = frozenset(
 
 
 def _value(value: object) -> str:
-    text = str(value).strip()
-    if not text or len(text) > _MAX_VALUE or any(ord(char) < 0x20 for char in text):
-        raise ValueError("correlation values must be non-empty printable bounded text")
-    return text
+    try:
+        return validate_correlation_value(value)
+    except MeasurementPolicyError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 @final
@@ -59,6 +60,8 @@ class CorrelationFields:
 
 
 def _normalize(fields: Mapping[str, object]) -> dict[str, str]:
+    if len(fields) > MAX_CORRELATION_FIELDS:
+        raise ValueError("correlation fields are bounded")
     normalized: dict[str, str] = {}
     for key, raw in fields.items():
         if key not in _ALLOWED:
@@ -71,21 +74,25 @@ def current_correlation() -> CorrelationFields:
     return CorrelationFields(tuple(sorted((_FIELDS.get() or {}).items())))
 
 
-def set_correlation(**fields: object) -> CorrelationFields:
-    """Set process/task-local defaults and return the resulting immutable view."""
-
+def _merged_fields(fields: Mapping[str, object]) -> dict[str, str]:
     normalized = _normalize(fields)
     current = dict(_FIELDS.get() or {})
     current.update(normalized)
-    _ = _FIELDS.set(current)
+    if len(current) > MAX_CORRELATION_FIELDS:
+        raise ValueError("correlation fields are bounded")
+    return current
+
+
+def set_correlation(**fields: object) -> CorrelationFields:
+    """Set process/task-local defaults and return the resulting immutable view."""
+
+    _ = _FIELDS.set(_merged_fields(fields))
     return current_correlation()
 
 
 @contextmanager
 def bind_correlation(**fields: object) -> Generator[CorrelationFields, None, None]:
-    normalized = _normalize(fields)
-    current = dict(_FIELDS.get() or {})
-    current.update(normalized)
+    current = _merged_fields(fields)
     token: Token[dict[str, str] | None] = _FIELDS.set(current)
     try:
         yield current_correlation()

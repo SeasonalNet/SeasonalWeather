@@ -11,12 +11,24 @@ from .outputs import (
     SyslogTlsTransport,
     build_output_hub,
 )
+from .schema import (
+    ACTIVE_DIAGNOSTIC_NAMESPACES,
+    DIAGNOSTIC_CONDITION_CLASSES,
+    DIAGNOSTIC_LABELS,
+    MeasurementPolicyError,
+    MeasurementSchema,
+    diagnostic_labels,
+    validate_diagnostic_dimensions,
+    validate_metric_schema,
+)
 from .sinks import NonBlockingSink, OutputHub, SinkStats
 from .telemetry import TelemetryAllowlist, TelemetryRejection, default_telemetry_allowlist
 from .tracing import TraceContext, bind_trace_context, current_trace_context
 
 __all__ = [
     "CorrelationFields",
+    "MeasurementPolicyError",
+    "MeasurementSchema",
     "MetricsRegistry",
     "MetricError",
     "WorkerTelemetryMetricsPort",
@@ -39,5 +51,11 @@ __all__ = [
     "current_correlation",
     "current_trace_context",
     "default_telemetry_allowlist",
+    "ACTIVE_DIAGNOSTIC_NAMESPACES",
+    "DIAGNOSTIC_CONDITION_CLASSES",
+    "DIAGNOSTIC_LABELS",
+    "diagnostic_labels",
+    "validate_diagnostic_dimensions",
+    "validate_metric_schema",
     "set_correlation",
 ]

@@ -48,6 +48,7 @@ points to the detailed contracts.
 - [Container security](p2-05-container-security.md)
 - [Health/lifecycle image contract](p2-06-health-lifecycle.md)
 - [Observability](p2-07-observability.md)
+- [P7-01 measurement schema and cardinality policy](p7-01-measurement-schema.md)
 - [Phase 2 exit gate](p2-09-exit-gate.md)
 
 ## Runtime and protocol reference

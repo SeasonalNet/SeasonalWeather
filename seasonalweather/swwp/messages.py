@@ -30,6 +30,11 @@ from .constants import (
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}$")
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
 _TRACEPARENT_RE = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
+_TELEMETRY_SENSITIVE_RE = re.compile(
+    r"(?i)(?<![a-z0-9])"
+    r"(?:password|secret|token|api[_-]?key|authorization|credential|raw|text|content|alert|payload)"
+    r"(?![a-z0-9])"
+)
 
 
 def _current_build_info():
@@ -743,12 +748,9 @@ class WorkerTelemetrySample(WireModel):
         for key, raw_value in value.items():
             label = _key(key, "telemetry label")
             text = str(raw_value)
-            if len(text) > 64 or not text or any(ord(char) < 0x20 for char in text):
+            if len(text) > 64 or not text or any(not char.isprintable() for char in text):
                 raise ValueError("telemetry label values must be printable and bounded")
-            if any(
-                term in label.lower() or term in text.lower()
-                for term in ("password", "secret", "token", "credential", "alert", "text", "raw")
-            ):
+            if _TELEMETRY_SENSITIVE_RE.search(label) or _TELEMETRY_SENSITIVE_RE.search(text):
                 raise ValueError("sensitive telemetry labels are not permitted")
             normalized[label] = text
         return dict(sorted(normalized.items()))

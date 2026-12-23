@@ -9,9 +9,15 @@ from typing import final
 
 from seasonalweather.swwp.messages import WorkerTelemetrySample
 
+from .schema import MAX_METRIC_LABELS
+
 _NAME = re.compile(r"^[a-z][a-z0-9_.]{2,63}$")
 _LABEL = re.compile(r"^[a-z][a-z0-9_.]{1,31}$")
-_FORBIDDEN = re.compile(r"(?i)(password|secret|token|api[_-]?key|authorization|credential|raw|text|alert|payload)")
+_FORBIDDEN = re.compile(
+    r"(?i)(?<![a-z0-9])"
+    r"(?:password|secret|token|api[_-]?key|authorization|credential|raw|text|content|alert|payload)"
+    r"(?![a-z0-9])"
+)
 
 
 @final
@@ -32,14 +38,18 @@ class TelemetryRule:
 
 
 def _validate_rule_labels(labels: tuple[str, ...]) -> None:
-    if labels != tuple(sorted(set(labels))) or any(
-        not _LABEL.fullmatch(label) or _FORBIDDEN.search(label) for label in labels
+    if (
+        len(labels) > MAX_METRIC_LABELS
+        or labels != tuple(sorted(set(labels)))
+        or any(
+            not isinstance(label, str) or not _LABEL.fullmatch(label) or _FORBIDDEN.search(label) for label in labels
+        )
     ):
         raise ValueError("telemetry rule labels must be unique, sorted, and non-sensitive")
 
 
 def _validate_rule(rule: TelemetryRule) -> None:
-    if not _NAME.fullmatch(rule.name) or _FORBIDDEN.search(rule.name):
+    if not isinstance(rule.name, str) or not _NAME.fullmatch(rule.name) or _FORBIDDEN.search(rule.name):
         raise ValueError("telemetry rule names must be valid and non-sensitive")
     if rule.kind not in {"counter", "gauge"}:
         raise ValueError("telemetry rule kind is unsupported")
@@ -56,7 +66,7 @@ def _validate_sample_value(kind: str, value: float) -> None:
 def _validate_sample_label(key: str, value: str) -> None:
     if not _LABEL.fullmatch(key) or _FORBIDDEN.search(key):
         raise TelemetryRejection("label_name_invalid")
-    if not value or len(value) > 64 or any(ord(char) < 0x20 for char in value):
+    if not value or len(value) > 64 or any(not char.isprintable() for char in value):
         raise TelemetryRejection("label_value_unbounded")
     if _FORBIDDEN.search(value):
         raise TelemetryRejection("sensitive_value_rejected")
@@ -69,6 +79,8 @@ class TelemetryAllowlist:
     schema_version: int = 1
 
     def __init__(self, rules: tuple[TelemetryRule, ...]) -> None:
+        if len(rules) > 128:
+            raise ValueError("telemetry rule allowlist is too large")
         names = tuple(rule.name for rule in rules)
         if names != tuple(sorted(set(names))):
             raise ValueError("telemetry rule names must be unique and sorted")
