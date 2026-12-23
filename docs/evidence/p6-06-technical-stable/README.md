@@ -47,6 +47,12 @@ readiness, reconnect, reconciliation, and broadcast continuity.
   setup evidence.
 - `manifest.sha256` — hashes of the files in this tracked bundle.
 
+The tracked Compose log normalizes generated `api-backfill` UUIDs to
+`synthetic-id`. Those identifiers are disposable correlation values, not part
+of the behavior under review; normalization keeps the evidence free of secret
+scanner false positives while preserving the logged event and source/WFO/AWIPS
+context.
+
 The bundle intentionally excludes generated database dumps, SQLite databases,
 WAV files, configuration copies, and other large or environment-specific
 artifacts. Their SHA-256 values remain recorded in `receipt.json`; the complete
