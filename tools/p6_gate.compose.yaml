@@ -1,0 +1,104 @@
+---
+services:
+  postgres:
+    entrypoint: [/bin/bash, -ec]
+    command:
+      - |
+        install -d -o postgres -g postgres -m 0700 /wal-archive
+        archive='test ! -f /wal-archive/%f && cp %p /wal-archive/%f'
+        archive+=' || cmp %p /wal-archive/%f'
+        exec docker-entrypoint.sh postgres \
+          -c wal_level=replica \
+          -c max_wal_senders=5 \
+          -c max_replication_slots=5 \
+          -c wal_keep_size=64MB \
+          -c archive_mode=on \
+          -c archive_timeout=5s \
+          -c "archive_command=$${archive}"
+    volumes:
+      - postgres-wal-archive:/wal-archive
+
+  postgres-replica:
+    profiles: [p6]
+    image: postgis/postgis:17-3.5
+    entrypoint: [/bin/bash, -ec]
+    command:
+      - |
+        if [[ ! -s "$${PGDATA}/PG_VERSION" ]]; then
+          rm -rf "$${PGDATA:?}"/*
+          chown postgres:postgres "$${PGDATA}"
+          printf '%s\n' \
+            'Starting physical replica base backup from postgres/p4gate...' >&2
+          gosu postgres pg_basebackup -h postgres -U p4gate \
+            -D "$${PGDATA}" -R -X stream --checkpoint=fast --progress --verbose
+          printf '%s\n' \
+            'Physical replica base backup complete; starting standby...' >&2
+          chown -R postgres:postgres "$${PGDATA}"
+          chmod 0700 "$${PGDATA}"
+        fi
+        exec gosu postgres postgres -D "$${PGDATA}"
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      PGPASSWORD: ${P4_GATE_DB_PASSWORD:?Run the gate script}
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, p4gate, -d, p4gate]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - postgres-replica-data:/var/lib/postgresql/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [default]
+
+  postgres-restore:
+    profiles: [p6]
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_USER: p4gate
+      POSTGRES_DB: p4gate
+      POSTGRES_PASSWORD: ${P4_GATE_DB_PASSWORD:?Run the gate script}
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, p4gate, -d, p4gate]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - postgres-restore-data:/var/lib/postgresql/data
+    networks: [default]
+
+  postgres-pitr:
+    profiles: [p6]
+    image: postgis/postgis:17-3.5
+    entrypoint: [/bin/bash, -ec]
+    command:
+      - |
+        test -s "$${PGDATA}/PG_VERSION"
+        rm -f "$${PGDATA}/standby.signal"
+        target=${P6_GATE_PITR_TARGET_NAME:?Set the PITR target name}
+        printf '%s\n' \
+          "restore_command = 'cp /wal-archive/%f %p'" \
+          "recovery_target_name = '$${target}'" \
+          "recovery_target_action = 'promote'" \
+          >>"$${PGDATA}/postgresql.auto.conf"
+        touch "$${PGDATA}/recovery.signal"
+        chown -R postgres:postgres "$${PGDATA}"
+        exec gosu postgres postgres -D "$${PGDATA}"
+    environment:
+      PGDATA: /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, p4gate, -d, p4gate]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - postgres-pitr-data:/var/lib/postgresql/data
+      - postgres-wal-archive:/wal-archive:ro
+    networks: [default]
+
+volumes:
+  postgres-wal-archive:
+  postgres-replica-data:
+  postgres-restore-data:
+  postgres-pitr-data:

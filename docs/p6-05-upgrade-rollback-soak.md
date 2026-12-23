@@ -14,8 +14,9 @@ A run is accepted only when all of the following remain true:
   corruption, missing rows, duplicate identities, or an unreconciled outbox;
 - the previous software and schema version can be restored without silently
   replaying historical warnings or promoting stale artifacts;
-- restart, container recreation, replication interruption, and host reboot
-  preserve durable checkpoints and reconnect workers without a scheduling storm;
+- restart, container recreation, and replication interruption preserve durable
+  checkpoints and reconnect workers without a scheduling storm; host reboot is
+  separate hosting-environment evidence;
 - backlog catch-up is bounded, idempotent, and does not starve current alert
   admission or basic local broadcasting;
 - continuous ingest, repeated cycle regeneration, and long-running TTS keep
@@ -40,7 +41,7 @@ PostgreSQL/PostGIS, container, worker, or host-reboot exercise occurred.
 | schema rollback | same matrix test | Restore the prior image/schema procedure in a disposable copy; verify forward-created data is handled explicitly and no destructive downgrade is attempted |
 | version rollback | same matrix test | Roll back the image and configuration together, reconcile active artifacts and checkpoints, and prove historical warnings remain archive-only |
 | container restart during replication | same matrix test | Interrupt/restart the replicating container, then verify reconnect, checkpoint continuity, outbox catch-up, no duplicate publication, and no lease leak |
-| host reboot | same matrix test | Reboot the disposable host, verify startup ordering, unclean-start detection, readiness/degraded state, persistent volumes, worker reconnect, and broadcast continuity |
+| host reboot | separate hosting-environment evidence | Not part of the repository Docker gate: a literal reboot primarily validates host/kernel/init/filesystem behavior. Assess it separately only for an accepted deployment environment. |
 | backlog accumulation/catch-up | same matrix test | Inject a bounded outage, record peak backlog and age, restore the dependency, and prove catch-up is idempotent and current alert admission remains available |
 | continuous ingest | same matrix test | Run the accepted ingest workload for the soak period; compare source identities, archive growth, memory, file descriptors, and error/diagnostic rates |
 | repeated cycle regeneration | same matrix test | Regenerate cycles repeatedly with stable inputs and changed inputs; verify deterministic output, no active-file race, no unbounded staging growth, and no duplicate airing |
@@ -89,7 +90,7 @@ Rollback is a planned, versioned operation, not an automatic schema reversal.
    continuity and absence of historical-warning replay, then reopen admission
    only after all validators pass.
 6. Record the rollback reason, selected recovery point, RTO/RPO, data-loss
-   interval, unresolved limitations, and operator approval.
+   interval, unresolved limitations, and maintainer approval.
 
 ## Restart, backlog, and soak protocol
 
@@ -108,9 +109,11 @@ Capture at start, during each fault, at recovery, and at the end:
 - diagnostic active count, occurrence count, repeat count, transition count,
   resolution count, and bounded cross-namespace cause/effect references.
 
-Inject one fault at a time: replication/container restart, worker session
-partition, dependency outage, capability degradation, backlog release, and
-host reboot. Do not call a fault recovered merely because a process is alive;
+Inject one software-owned fault at a time: replication/container restart,
+worker session partition, dependency outage, capability degradation, and
+backlog release. Host reboot is separate hosting-environment evidence, not a
+repository Docker-gate test. Do not call a fault recovered merely because a
+process is alive;
 recovery requires fresh qualified capability, reconciled checkpoints, and
 successful controller-owned acceptance.
 
@@ -131,8 +134,11 @@ cross-namespace relationships remain bounded.
 The portable P6-05 tests verify that every required scenario is represented,
 that upgrade/rollback procedures preserve the P6-04 safety boundaries, and
 that the existing controller-owned diagnostic repository coalesces repeated
-flapping without unbounded transitions. They do not substitute for live
-PostgreSQL/PostGIS migration, container, host reboot, replication, worker, or
-long-duration TTS evidence. Those exercises must run in a disposable
-infrastructure environment and their receipts must be attached before Stable
-§40 classification.
+flapping without unbounded transitions. `make phase6-live-gate` supplies a
+disposable PostgreSQL/PostGIS migration fixture, restore-based rollback,
+physical-replica interruption, worker/runtime restart, repeated TTS/outbox
+workload, and bounded soak receipt. Operators may increase
+`P6_GATE_FIXTURE_ROWS` and `P6_GATE_SOAK_SECONDS` for the accepted release
+profile; the receipt records the exercised values. Literal host reboot remains
+separate hosting-environment evidence and is not claimed by Docker. Receipts
+must be reviewed and attached before Stable §40 classification.

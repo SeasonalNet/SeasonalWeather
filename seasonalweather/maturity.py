@@ -143,7 +143,7 @@ def default_criteria() -> tuple[MaturityCriterion, ...]:
         ("postgis-import-validation", MaturityLevel.BETA, "PostGIS imports are validated"),
         ("recurring-outage-tests", MaturityLevel.BETA, "Outage tests recur"),
         ("restore-procedure", MaturityLevel.BETA, "A restore procedure is documented"),
-        ("long-running-no-corruption", MaturityLevel.STABLE, "Long-running production operation has no corruption"),
+        ("long-running-no-corruption", MaturityLevel.STABLE, "Long-running software-owned operation has no corruption"),
         ("broadcast-continuity", MaturityLevel.STABLE, "A PostgreSQL outage does not silence basic broadcasting"),
         ("reconnect-catch-up", MaturityLevel.STABLE, "Reconnect and outbox catch-up are reliable"),
         ("point-in-time-recovery", MaturityLevel.STABLE, "Point-in-time recovery is tested"),

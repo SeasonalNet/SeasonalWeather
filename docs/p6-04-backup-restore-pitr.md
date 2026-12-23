@@ -88,7 +88,7 @@ A restore receipt records:
 - recovery time objective (RTO), recovery point objective (RPO), and measured
   data-loss interval;
 - broadcast-continuity result and explicit no-historical-warning-replay result;
-- remaining limitations, live-gate evidence, and operator approval.
+- remaining limitations, live-gate evidence, and maintainer approval.
 
 Portable tests cover ordering, safety fences, and bounded evidence. They do not
 replace a disposable live PostgreSQL/PostGIS restore, WAL archive replay, or
@@ -98,6 +98,8 @@ service-level recovery exercise. The existing infrastructure gate is:
 make phase4-docker-gate
 ```
 
-The live gate currently validates logical PostgreSQL restore and PostGIS
-content. A future operator run must add a disposable PITR/WAL exercise before
-claiming the Stable §40 PITR criterion.
+`make phase6-live-gate` implements the disposable logical restore and a named
+PostgreSQL restore-point exercise backed by archived WAL. It validates that a
+pre-target sentinel exists, a post-target historical sentinel does not exist,
+and PostGIS SRID 4326 remains available. The generated receipt remains evidence
+for maintainer review; the script does not change the documented maturity class.

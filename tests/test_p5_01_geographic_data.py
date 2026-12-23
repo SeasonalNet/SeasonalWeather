@@ -116,7 +116,10 @@ def test_geographic_import_stages_version_and_features_atomically() -> None:
     assert version.imported_at == _NOW
     assert version.coordinate_srid == 4326
     assert version.metadata == {"source": "test"}
-    assert connection.calls[0][0] == "SELECT pg_catalog.set_config('search_path', %s, true)"
+    assert connection.calls[0] == (
+        "SELECT pg_catalog.set_config('search_path', %s, true)",
+        ('"archive_test", public, pg_temp',),
+    )
     assert any("INSERT INTO geographic_dataset_versions" in operation for operation, _ in connection.calls)
     feature_calls = [call for call in connection.calls if call[0].startswith("INSERT INTO geographic_features")]
     assert len(feature_calls) == 2
@@ -193,7 +196,10 @@ def test_geographic_feature_count_uses_configured_schema_search_path() -> None:
     repository = GeographicDatasetRepository(_CONFIG, _NET, connector=_Connector(connection))
 
     assert repository.feature_count(uuid4()) == 2
-    assert connection.calls[0][0] == "SELECT pg_catalog.set_config('search_path', %s, true)"
+    assert connection.calls[0] == (
+        "SELECT pg_catalog.set_config('search_path', %s, true)",
+        ('"archive_test", public, pg_temp',),
+    )
     assert connection.calls[1][0].startswith("SELECT count(*) FROM geographic_features")
     assert connection.events == ["close"]
 

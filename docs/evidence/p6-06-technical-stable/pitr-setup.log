@@ -1,0 +1,6 @@
+PITR: inserting pre-target row
+PITR: creating named restore point
+PITR: target LSN=0/E000688
+PITR: inserting post-target row and switching WAL
+0/E000770
+PITR: target WAL=00000001000000000000000E

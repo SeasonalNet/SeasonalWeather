@@ -455,7 +455,10 @@ class PostgresMigrationRunner:
             if migration.use_archive_schema:
                 rows = _fetchall(connection.execute("SELECT pg_catalog.current_setting('search_path')"))
                 previous_path = str(rows[0][0])
-                connection.execute("SELECT pg_catalog.set_config('search_path', %s, true)", (f'"{schema}", pg_temp',))
+                connection.execute(
+                    "SELECT pg_catalog.set_config('search_path', %s, true)",
+                    (f'"{schema}", public, pg_temp',),
+                )
             for operation in migration.operations:
                 connection.execute(operation.sql)
             if previous_path is not None:

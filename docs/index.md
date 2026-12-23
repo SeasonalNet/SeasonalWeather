@@ -23,6 +23,7 @@ points to the detailed contracts.
 - [P6-03 Backfill, GIS, and upstream failure matrix](p6-03-backfill-gis-upstream-failure-matrix.md)
 - [P6-04 Backup, restore, and point-in-time recovery](p6-04-backup-restore-pitr.md)
 - [P6-05 Upgrade, rollback, restart, and long-running soak](p6-05-upgrade-rollback-soak.md)
+- [P6-06 Monitoring, runbooks, known limitations, and Stable gate](p6-06-monitoring-runbooks-stable-gate.md)
 - [Lifecycle and shutdown](lifecycle-shutdown.md)
 - [Runtime diagnostics](runtime-diagnostics.md)
 - [Runtime wrappers](runtime-wrappers.md)

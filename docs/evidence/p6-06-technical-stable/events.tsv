@@ -1,0 +1,25 @@
+preflight	passed	disposable Compose project sw-p6-gate-20261222t180243z-282134
+live-gate-configuration	passed	fixture_rows=10000 soak_seconds=60 soak_interval=10
+quality-and-architecture	passed	make quality completed before the live gate
+postgres-provisioning	passed	PostGIS, WAL archive, and replication access provisioned
+stack-start	passed	controller, worker, Liquidsoap, Icecast, and PostgreSQL ready
+archive-migration	passed	controller-owned archive migration is present in p4archive
+portable-p6-tests	passed	P6-01 through P6-06 tests passed
+tts-worker-path	passed	worker-local synthesis produced a retained valid WAV artifact
+broadcast-before-faults	passed	decoded live Icecast audio before interruption
+forecast-alert-computation	passed	production fact service produced and idempotently persisted both comparisons
+postgres-outage	passed	controller and decoded basic broadcast stayed available
+outbox-replay	passed	snapshot 97f793de-b3d2-43be-9b76-8a7e7b891428 replayed and acknowledged
+migration-idempotence	passed	repeat migration was a no-op
+realistic-archive-migration	passed	20000 archive rows preserved through v1-to-head migration
+restore-based-migration-rollback	passed	pre-upgrade archive restored at migration version 1
+geographic-rollback	passed	validated v1 and v2, promoted both, then transactionally reactivated v1
+replication-interruption	passed	replica replayed through 0/C000518
+wal-pitr	passed	restored to named target p6_gate_20261222T180243Z_282134 at 0/E000688
+runtime-wide-interruption	passed	all runtime participants recovered with persistent state and decoded audio
+forecast-alert-comparison	passed	source and restored forecast/alert digest 1fd94bdb05ca0083e451e93c7a6caa42 matched
+full-restore	passed	PostgreSQL/PostGIS, SQLite, config, and WAV artifact restored and validated
+no-historical-warning-replay	passed	historical warning remained archive-only and non-broadcastable after restore
+long-running-soak	passed	5 workload iterations over 60s without integrity failure
+host-reboot	out_of_scope	literal host/kernel/init/filesystem reboot is outside the software-owned Docker gate
+stable-evaluation	passed	all software-owned P6 live scenarios passed; operator review remains required

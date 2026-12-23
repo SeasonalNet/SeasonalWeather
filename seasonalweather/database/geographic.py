@@ -570,7 +570,7 @@ class GeographicDatasetRepository:
     def _set_search_path(self, connection: PostgresConnection) -> None:
         connection.execute(
             "SELECT pg_catalog.set_config('search_path', %s, true)",
-            (f'"{self._schema}", pg_temp',),
+            (f'"{self._schema}", public, pg_temp',),
         )
 
     @contextmanager

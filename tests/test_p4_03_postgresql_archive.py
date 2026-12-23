@@ -75,7 +75,10 @@ def test_migration_registers_every_archive_table_in_configured_schema() -> None:
         assert all(origin.value in ddl[table] for origin in ArchiveOrigin)
     assert "REFERENCES product_versions(id)" in ddl[ArchiveTable.PRODUCT_DELIVERIES]
     assert "REFERENCES source_deliveries(id)" in ddl[ArchiveTable.PRODUCT_DELIVERIES]
-    assert ("SELECT pg_catalog.set_config('search_path', %s, true)", ('"archive_test", pg_temp',)) in connection.calls
+    assert (
+        "SELECT pg_catalog.set_config('search_path', %s, true)",
+        ('"archive_test", public, pg_temp',),
+    ) in connection.calls
     assert "CREATE TABLE geographic_dataset_versions" in ddl["geographic_dataset_versions"]
     assert "geometry(Geometry)" in ddl["geographic_features"]
     assert len(POSTGRES_MIGRATIONS[0].checksum) == 64

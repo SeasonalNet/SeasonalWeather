@@ -1,0 +1,25 @@
+ Volume sw-p6-gate-20261222t180243z-282134_postgres-pitr-data Creating 
+ Volume sw-p6-gate-20261222t180243z-282134_postgres-pitr-data Created 
+ Container sw-p6-gate-20261222t180243z-282134-postgres-pitr-run-56a98459afbb Creating 
+ Container sw-p6-gate-20261222t180243z-282134-postgres-pitr-run-56a98459afbb Created 
+b062000479fe4cf665b2fdb77eec555ad64e7f49069e46fdb48e408fc3c8dcc8
+PITR seed container: b062000479fe4cf665b2fdb77eec555ad64e7f49069e46fdb48e408fc3c8dcc8\n+ rm -rf '/var/lib/postgresql/data/*'
++ chown postgres:postgres /var/lib/postgresql/data
++ gosu postgres pg_basebackup -h postgres -U p4gate -D /var/lib/postgresql/data -X stream --checkpoint=fast --progress --verbose
+pg_basebackup: initiating base backup, waiting for checkpoint to complete
+pg_basebackup: checkpoint completed
+pg_basebackup: write-ahead log start point: 0/D000028 on timeline 1
+pg_basebackup: starting background WAL receiver
+pg_basebackup: created temporary replication slot "pg_basebackup_251"
+101226/101226 kB (100%), 0/1 tablespace (...ostgresql/data/global/pg_control)
+101226/101226 kB (100%), 1/1 tablespace                                         
+pg_basebackup: write-ahead log end point: 0/D000120
+pg_basebackup: waiting for background process to finish streaming ...
+pg_basebackup: syncing data to disk ...
+pg_basebackup: renaming backup_manifest.tmp to backup_manifest
+pg_basebackup: base backup completed
++ chown -R postgres:postgres /var/lib/postgresql/data
++ chmod 0700 /var/lib/postgresql/data
++ printf '%s\n' 'PITR seed post-processing complete'
+PITR seed post-processing complete
+PITR seed container exit status: 0\n

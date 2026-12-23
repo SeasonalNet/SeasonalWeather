@@ -1,0 +1,317 @@
+{
+  "artifacts": {
+    "compose-ps.txt": "dedb9c911f640ee1ab69ce4e445ad32b1e806272ddbbb098caa348d789ebcb15",
+    "compose.log": "d24ce7f1bf5067ebcb9519b209802ab7753fe1f42fa0bffa290aa2405848bde8",
+    "config-artifact-backup.tar": "265f353bdb2a47504fb5ea5135b1cbe7847145122c2623b751eba1cbd3a39653",
+    "config.restored.json": "f4cf20f1d357ffe47bbd27727eb515e7ccc0dc7c3833594cde6e359cd8a3a86a",
+    "config.snapshot.json": "f4cf20f1d357ffe47bbd27727eb515e7ccc0dc7c3833594cde6e359cd8a3a86a",
+    "docker-stats.txt": "7bd07dd8fc8a728969054745c9fcf5eede4ac14f9c8c0e6b39c9082b2c4de7ad",
+    "migration-v1.dump": "f5c273ab11042fab1b7311ba4e202fb850906f1eb220daca2400e62c7397c12e",
+    "p6-probe-restored.wav": "5c06b8e7a972fdfc3f5dbb247e60182e2312be063288ddde5c2c9c1a1921cce1",
+    "p6-probe.wav": "5c06b8e7a972fdfc3f5dbb247e60182e2312be063288ddde5c2c9c1a1921cce1",
+    "pitr-basebackup.log": "ed11d44f52f497a5b08957de816f6dc4ff602311a43c799a2186a267bf3ffba6",
+    "pitr-setup.log": "d9476591d887b1fb45034375b2a1731eaeead63e4390c833526122fb9546c4b3",
+    "postgres.dump": "c342cefebdce82fa7d83412c041541994029389ca92895f8b25ea2d80bb8603e",
+    "state-backup.sqlite3": "10415bc06a2eaf902975525f5538a5f0e20dfff6a4e74dd771f874c669bacd7f",
+    "state-restored.sqlite3": "6e56bcf49bcac9f6f6a273c39e9547ce2620c8ad04c3ef1affffdeb57664b360"
+  },
+  "eligible_for_stable_review": true,
+  "gate_result": "passed",
+  "generated_at": "2026-12-22T18:04:55.423059+00:00",
+  "project": "sw-p6-gate-20261222t180243z-282134",
+  "run_id": "20261222T180243Z-282134",
+  "scenarios": [
+    {
+      "detail": "disposable Compose project sw-p6-gate-20261222t180243z-282134",
+      "name": "preflight",
+      "status": "passed"
+    },
+    {
+      "detail": "fixture_rows=10000 soak_seconds=60 soak_interval=10",
+      "name": "live-gate-configuration",
+      "status": "passed"
+    },
+    {
+      "detail": "make quality completed before the live gate",
+      "name": "quality-and-architecture",
+      "status": "passed"
+    },
+    {
+      "detail": "PostGIS, WAL archive, and replication access provisioned",
+      "name": "postgres-provisioning",
+      "status": "passed"
+    },
+    {
+      "detail": "controller, worker, Liquidsoap, Icecast, and PostgreSQL ready",
+      "name": "stack-start",
+      "status": "passed"
+    },
+    {
+      "detail": "controller-owned archive migration is present in p4archive",
+      "name": "archive-migration",
+      "status": "passed"
+    },
+    {
+      "detail": "P6-01 through P6-06 tests passed",
+      "name": "portable-p6-tests",
+      "status": "passed"
+    },
+    {
+      "detail": "worker-local synthesis produced a retained valid WAV artifact",
+      "name": "tts-worker-path",
+      "status": "passed"
+    },
+    {
+      "detail": "decoded live Icecast audio before interruption",
+      "name": "broadcast-before-faults",
+      "status": "passed"
+    },
+    {
+      "detail": "production fact service produced and idempotently persisted both comparisons",
+      "name": "forecast-alert-computation",
+      "status": "passed"
+    },
+    {
+      "detail": "controller and decoded basic broadcast stayed available",
+      "name": "postgres-outage",
+      "status": "passed"
+    },
+    {
+      "detail": "snapshot 97f793de-b3d2-43be-9b76-8a7e7b891428 replayed and acknowledged",
+      "name": "outbox-replay",
+      "status": "passed"
+    },
+    {
+      "detail": "repeat migration was a no-op",
+      "name": "migration-idempotence",
+      "status": "passed"
+    },
+    {
+      "detail": "20000 archive rows preserved through v1-to-head migration",
+      "name": "realistic-archive-migration",
+      "status": "passed"
+    },
+    {
+      "detail": "pre-upgrade archive restored at migration version 1",
+      "name": "restore-based-migration-rollback",
+      "status": "passed"
+    },
+    {
+      "detail": "validated v1 and v2, promoted both, then transactionally reactivated v1",
+      "name": "geographic-rollback",
+      "status": "passed"
+    },
+    {
+      "detail": "replica replayed through 0/C000518",
+      "name": "replication-interruption",
+      "status": "passed"
+    },
+    {
+      "detail": "restored to named target p6_gate_20261222T180243Z_282134 at 0/E000688",
+      "name": "wal-pitr",
+      "status": "passed"
+    },
+    {
+      "detail": "all runtime participants recovered with persistent state and decoded audio",
+      "name": "runtime-wide-interruption",
+      "status": "passed"
+    },
+    {
+      "detail": "source and restored forecast/alert digest 1fd94bdb05ca0083e451e93c7a6caa42 matched",
+      "name": "forecast-alert-comparison",
+      "status": "passed"
+    },
+    {
+      "detail": "PostgreSQL/PostGIS, SQLite, config, and WAV artifact restored and validated",
+      "name": "full-restore",
+      "status": "passed"
+    },
+    {
+      "detail": "historical warning remained archive-only and non-broadcastable after restore",
+      "name": "no-historical-warning-replay",
+      "status": "passed"
+    },
+    {
+      "detail": "5 workload iterations over 60s without integrity failure",
+      "name": "long-running-soak",
+      "status": "passed"
+    },
+    {
+      "detail": "literal host/kernel/init/filesystem reboot is outside the software-owned Docker gate",
+      "name": "host-reboot",
+      "status": "out_of_scope"
+    },
+    {
+      "detail": "all software-owned P6 live scenarios passed; operator review remains required",
+      "name": "stable-evaluation",
+      "status": "passed"
+    }
+  ],
+  "schema": "seasonalweather.p6-live-gate.v2",
+  "software_gate_status": "passed",
+  "stable_claim": false,
+  "stable_criteria": {
+    "archive-rebuild-allowance": {
+      "scenarios": [
+        "portable-p6-tests"
+      ],
+      "status": "passed"
+    },
+    "bounded-backfill": {
+      "scenarios": [
+        "portable-p6-tests"
+      ],
+      "status": "passed"
+    },
+    "broadcast-continuity": {
+      "scenarios": [
+        "broadcast-before-faults",
+        "postgres-outage",
+        "runtime-wide-interruption",
+        "long-running-soak"
+      ],
+      "status": "passed"
+    },
+    "default-feature-state": {
+      "scenarios": [
+        "portable-p6-tests"
+      ],
+      "status": "passed"
+    },
+    "forecast-alert-comparisons": {
+      "scenarios": [
+        "forecast-alert-computation",
+        "forecast-alert-comparison"
+      ],
+      "status": "passed"
+    },
+    "forward-migrations": {
+      "scenarios": [
+        "archive-migration",
+        "migration-idempotence"
+      ],
+      "status": "passed"
+    },
+    "full-restore": {
+      "scenarios": [
+        "full-restore"
+      ],
+      "status": "passed"
+    },
+    "known-limitations": {
+      "scenarios": [
+        "portable-p6-tests"
+      ],
+      "status": "passed"
+    },
+    "long-running-no-corruption": {
+      "scenarios": [
+        "long-running-soak"
+      ],
+      "status": "passed"
+    },
+    "monitoring-alerting": {
+      "scenarios": [
+        "portable-p6-tests"
+      ],
+      "status": "passed"
+    },
+    "no-historical-warning-replay": {
+      "scenarios": [
+        "wal-pitr",
+        "no-historical-warning-replay"
+      ],
+      "status": "passed"
+    },
+    "operational-runbooks": {
+      "scenarios": [
+        "portable-p6-tests"
+      ],
+      "status": "passed"
+    },
+    "outbox-replay": {
+      "scenarios": [
+        "postgres-outage",
+        "outbox-replay"
+      ],
+      "status": "passed"
+    },
+    "point-in-time-recovery": {
+      "scenarios": [
+        "wal-pitr"
+      ],
+      "status": "passed"
+    },
+    "postgis-import-validation": {
+      "scenarios": [
+        "geographic-rollback"
+      ],
+      "status": "passed"
+    },
+    "postgis-rollback": {
+      "scenarios": [
+        "geographic-rollback"
+      ],
+      "status": "passed"
+    },
+    "quality-and-architecture": {
+      "scenarios": [
+        "quality-and-architecture"
+      ],
+      "status": "passed"
+    },
+    "realistic-migration-upgrade": {
+      "scenarios": [
+        "realistic-archive-migration",
+        "restore-based-migration-rollback"
+      ],
+      "status": "passed"
+    },
+    "reconnect-catch-up": {
+      "scenarios": [
+        "runtime-wide-interruption",
+        "replication-interruption"
+      ],
+      "status": "passed"
+    },
+    "recovery-development-state": {
+      "scenarios": [
+        "portable-p6-tests"
+      ],
+      "status": "passed"
+    },
+    "recurring-outage-tests": {
+      "scenarios": [
+        "postgres-outage",
+        "runtime-wide-interruption"
+      ],
+      "status": "passed"
+    },
+    "restore-procedure": {
+      "scenarios": [
+        "portable-p6-tests",
+        "full-restore"
+      ],
+      "status": "passed"
+    },
+    "rollback-strategy": {
+      "scenarios": [
+        "restore-based-migration-rollback"
+      ],
+      "status": "passed"
+    },
+    "schema-stability": {
+      "scenarios": [
+        "portable-p6-tests"
+      ],
+      "status": "passed"
+    },
+    "stable-deduplication": {
+      "scenarios": [
+        "portable-p6-tests",
+        "long-running-soak"
+      ],
+      "status": "passed"
+    }
+  }
+}

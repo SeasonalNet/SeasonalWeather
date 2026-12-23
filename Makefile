@@ -86,12 +86,15 @@ tts-image-smoke:
 
 phase3-gate: check compose-check
 
-.PHONY: phase4-ci phase4-docker-gate
+.PHONY: phase4-ci phase4-docker-gate phase6-live-gate
 phase4-ci:
 	$(PYTHON) -m pytest $(PYTEST_XDIST_ARGS) tests/test_p4_0*.py tests/test_postgresql_archive_diagnostics.py
 
 phase4-docker-gate:
 	bash tools/p4_gate.sh
+
+phase6-live-gate: quality
+	P6_GATE_QUALITY_VERIFIED=1 bash tools/p6_gate.sh
 
 build-info:
 	$(PYTHON) -m seasonalweather.build_metadata \

@@ -22,8 +22,13 @@ known-limitations list so unresolved behavior is visible to reviewers.
 
 A criterion that is not applicable is not silently omitted: it remains in the
 checklist with a linked review record explaining the accepted boundary. Stable
-requires every mandatory criterion to pass. `evaluate()` exposes unmet keys so
-an incomplete assessment can be reviewed without making a stable claim.
+requires every mandatory software-owned criterion to pass. In this project,
+**Technical Stable** means those software-owned criteria are validated by the
+repository suite and disposable live developer gates. **Production-validated**
+is a separate status requiring post-modernization evidence from live upstream
+inputs and an accepted deployment environment; Technical Stable does not imply
+that status. `evaluate()` exposes unmet keys so an incomplete assessment can be
+reviewed without making a stable claim.
 
 ## Evidence record template
 
