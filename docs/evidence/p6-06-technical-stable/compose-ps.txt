@@ -1,10 +1,10 @@
 NAME                                                                IMAGE                             COMMAND                  SERVICE            CREATED              STATUS                          PORTS
 sw-p6-gate-20261222t180243z-282134-controller-1                     seasonalweather:standard          "python -m seasonalw…"   controller         2 minutes ago        Up About a minute (healthy)     9080/tcp
 sw-p6-gate-20261222t180243z-282134-icecast-1                        ghcr.io/libretime/icecast:2.5.0   "docker-entrypoint i…"   icecast            2 minutes ago        Up 2 minutes                    8000/tcp
-sw-p6-gate-20261222t180243z-282134-liquidsoap-1                     savonet/liquidsoap:v2.4.6         "/usr/bin/liquidsoap…"   liquidsoap         2 minutes ago        Up About a minute               
+sw-p6-gate-20261222t180243z-282134-liquidsoap-1                     savonet/liquidsoap:v2.4.6         "/usr/bin/liquidsoap…"   liquidsoap         2 minutes ago        Up About a minute
 sw-p6-gate-20261222t180243z-282134-postgres-1                       postgis/postgis:17-3.5            "/bin/bash -ec 'inst…"   postgres           2 minutes ago        Up About a minute (healthy)     5432/tcp
 sw-p6-gate-20261222t180243z-282134-postgres-pitr-1                  postgis/postgis:17-3.5            "/bin/bash -ec 'test…"   postgres-pitr      About a minute ago   Up About a minute (healthy)     5432/tcp
-sw-p6-gate-20261222t180243z-282134-postgres-pitr-run-56a98459afbb   postgis/postgis:17-3.5            "/bin/bash -ec 'set …"   postgres-pitr      About a minute ago   Exited (0) About a minute ago   
+sw-p6-gate-20261222t180243z-282134-postgres-pitr-run-56a98459afbb   postgis/postgis:17-3.5            "/bin/bash -ec 'set …"   postgres-pitr      About a minute ago   Exited (0) About a minute ago
 sw-p6-gate-20261222t180243z-282134-postgres-replica-1               postgis/postgis:17-3.5            "/bin/bash -ec 'if […"   postgres-replica   About a minute ago   Up About a minute (healthy)     5432/tcp
 sw-p6-gate-20261222t180243z-282134-postgres-restore-1               postgis/postgis:17-3.5            "docker-entrypoint.s…"   postgres-restore   About a minute ago   Up About a minute (healthy)     5432/tcp
-sw-p6-gate-20261222t180243z-282134-routine-worker-1                 seasonalweather-worker:standard   "python -m seasonalw…"   routine-worker     2 minutes ago        Up About a minute (healthy)     
+sw-p6-gate-20261222t180243z-282134-routine-worker-1                 seasonalweather-worker:standard   "python -m seasonalw…"   routine-worker     2 minutes ago        Up About a minute (healthy)

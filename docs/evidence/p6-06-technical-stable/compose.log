@@ -1,12 +1,12 @@
 postgres-1  | The files belonging to this database system will be owned by user "postgres".
 postgres-1  | This user must also own the server process.
-postgres-1  | 
+postgres-1  |
 postgres-1  | The database cluster will be initialized with locale "en_US.utf8".
 postgres-1  | The default database encoding has accordingly been set to "UTF8".
 postgres-1  | The default text search configuration will be set to "english".
-postgres-1  | 
+postgres-1  |
 postgres-1  | Data page checksums are disabled.
-postgres-1  | 
+postgres-1  |
 postgres-1  | fixing permissions on existing directory /var/lib/postgresql/data ... ok
 postgres-1  | creating subdirectories ... ok
 postgres-1  | selecting dynamic shared memory implementation ... posix
@@ -20,12 +20,12 @@ controller-1  | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalwea
 controller-1  | {"event":"service_starting","instance_id":"controller_1943de75941042228ba97a28e606325b","observed_at":"2026-12-22T18:02:47Z","ready":false,"role":"controller"}
 controller-1  | {"event":"configuration_validated","instance_id":"controller_1943de75941042228ba97a28e606325b","observed_at":"2026-12-22T18:02:48Z","ready":false,"role":"controller"}
 postgres-1    | syncing data to disk ... ok
-postgres-1    | 
-postgres-1    | 
+postgres-1    |
+postgres-1    |
 postgres-1    | Success. You can now start the database server using:
-postgres-1    | 
+postgres-1    |
 postgres-1    |     pg_ctl -D /var/lib/postgresql/data -l logfile start
-postgres-1    | 
+postgres-1    |
 postgres-1    | initdb: warning: enabling "trust" authentication for local connections
 postgres-1    | initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
 postgres-1    | waiting for server to start....2026-12-22 18:02:44.145 UTC [49] LOG:  starting PostgreSQL 17.5 (Debian 17.5-1.pgdg110+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit
@@ -39,15 +39,15 @@ controller-1        | {"event":"control_plane_ready","instance_id":"controller_1
 controller-1        | INFO:     Started server process [7]
 liquidsoap-1        |   if cycle.current() != null() then
 postgres-restore-1  | This user must also own the server process.
-postgres-restore-1  | 
+postgres-restore-1  |
 postgres-1          | 2026-12-22 18:02:44.150 UTC [49] LOG:  database system is ready to accept connections
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 postgres-1          |  done
 postgres-1          | server started
 postgres-1          | CREATE DATABASE
-postgres-1          | 
-postgres-1          | 
+postgres-1          |
+postgres-1          |
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 112, char 40-45:
 liquidsoap-1        |   full_active = full_alert.current() != null() or full_alert.length() > 0
 postgres-restore-1  | The database cluster will be initialized with locale "en_US.utf8".
@@ -69,7 +69,7 @@ controller-1        | {"event":"sources_starting","instance_id":"controller_1943
 controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalweather-0.18.0a7.dev52+gb256fbf01.d20261221-ca685e420978-dirty","instance_id":"controller_1943de75941042228ba97a28e606325b","level":"INFO","logger":"seasonalweather.alert_audio","message":"AlertAudioDispatcher: started","observed_at":"2026-12-22T18:02:49Z","role":"controller","service":"seasonalweather"}
 controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalweather-0.18.0a7.dev52+gb256fbf01.d20261221-ca685e420978-dirty","instance_id":"controller_1943de75941042228ba97a28e606325b","level":"WARNING","logger":"seasonalweather","message":"NWWS-OI disabled because NWWS_JID/NWWS_PASSWORD are unset or still use the example CHANGEME values; update /etc/seasonalweather/seasonalweather.env to enable NWWS-OI.","observed_at":"2026-12-22T18:02:49Z","role":"controller","service":"seasonalweather"}
 controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalweather-0.18.0a7.dev52+gb256fbf01.d20261221-ca685e420978-dirty","instance_id":"controller_1943de75941042228ba97a28e606325b","level":"INFO","logger":"seasonalweather","message":"CAP ingest disabled (set cap.enabled: true in config.yaml to enable)","observed_at":"2026-12-22T18:02:49Z","role":"controller","service":"seasonalweather"}
-liquidsoap-1        | 
+liquidsoap-1        |
 controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalweather-0.18.0a7.dev52+gb256fbf01.d20261221-ca685e420978-dirty","instance_id":"controller_1943de75941042228ba97a28e606325b","level":"INFO","logger":"seasonalweather","message":"IPAWS ingest disabled (set ipaws.enabled: true in config.yaml to enable)","observed_at":"2026-12-22T18:02:49Z","role":"controller","service":"seasonalweather"}
 controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalweather-0.18.0a7.dev52+gb256fbf01.d20261221-ca685e420978-dirty","instance_id":"controller_1943de75941042228ba97a28e606325b","level":"INFO","logger":"seasonalweather","message":"ERN monitor disabled (set ern.enabled: true in config.yaml to enable)","observed_at":"2026-12-22T18:02:49Z","role":"controller","service":"seasonalweather"}
 controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalweather-0.18.0a7.dev52+gb256fbf01.d20261221-ca685e420978-dirty","instance_id":"controller_1943de75941042228ba97a28e606325b","level":"INFO","logger":"seasonalweather","message":"RWT/RMT scheduler disabled (set tests.enabled: true in config.yaml to enable)","observed_at":"2026-12-22T18:02:49Z","role":"controller","service":"seasonalweather"}
@@ -78,15 +78,15 @@ controller-1        | {"event":"service_ready","instance_id":"controller_1943de7
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 113, char 42-47:
 liquidsoap-1        |   voice_active = voice_alert.current() != null() or voice_alert.length() > 0
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 135, char 25-30:
 liquidsoap-1        |   if source.current() != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 165, char 23-28:
 liquidsoap-1        |   if publication_id != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 postgres-1          | CREATE EXTENSION
 postgres-1          | You are now connected to database "template_postgis" as user "p4gate".
@@ -110,10 +110,10 @@ postgres-1          | CREATE EXTENSION
 postgres-1          | CREATE EXTENSION
 postgres-1          | You are now connected to database "p4gate" as user "p4gate".
 postgres-1          | DO
-postgres-1          | 
+postgres-1          |
 postgres-restore-1  | The default text search configuration will be set to "english".
 liquidsoap-1        | Warning, at /etc/seasonalweather/radio.liq, line 180, char 2-22: the notation !x for references is deprecated, please use x() instead.
-postgres-restore-1  | 
+postgres-restore-1  |
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 105, char 24-29:
 controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalweather-0.18.0a7.dev52+gb256fbf01.d20261221-ca685e420978-dirty","instance_id":"controller_1943de75941042228ba97a28e606325b","level":"INFO","logger":"seasonalweather.discord_log","message":"Discord webhook logging: disabled (no URLs configured or all disabled)","observed_at":"2026-12-22T18:02:49Z","role":"controller","service":"seasonalweather"}
 controller-1        | INFO:     172.19.0.6:36432 - "WebSocket /v1/workers/connect" [accepted]
@@ -134,7 +134,7 @@ controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seaso
 controller-1        | {"event":"background_warmup_complete","instance_id":"controller_1943de75941042228ba97a28e606325b","observed_at":"2026-12-22T18:03:25Z","ready":true,"role":"controller"}
 postgres-1          | 2026-12-22 18:02:44.881 UTC [49] LOG:  received fast shutdown request
 postgres-restore-1  | Data page checksums are disabled.
-postgres-restore-1  | 
+postgres-restore-1  |
 routine-worker-1    | {"event":"service_starting","instance_id":"instance-fc24f05a73fb4a13bc93","observed_at":"2026-12-22T18:02:47Z","ready":false,"role":"worker"}
 routine-worker-1    | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seasonalweather-0.18.0a7.dev52+gb256fbf01.d20261221-ca685e420978-dirty","instance_id":"instance-fc24f05a73fb4a13bc93","level":"WARNING","logger":"seasonalweather.worker","message":"worker_swwp_reconnect_scheduled attempt=1 delay_seconds=0.5 error=ConnectionRefusedError","observed_at":"2026-12-22T18:02:47Z","role":"worker","service":"seasonalweather"}
 routine-worker-1    | {"event":"service_started_degraded","instance_id":"instance-fc24f05a73fb4a13bc93","observed_at":"2026-12-22T18:02:47Z","ready":false,"reason":"connection_lost","role":"worker"}
@@ -187,14 +187,14 @@ postgres-restore-1  | creating configuration files ... ok
 postgres-restore-1  | running bootstrap script ... ok
 postgres-restore-1  | performing post-bootstrap initialization ... ok
 postgres-restore-1  | syncing data to disk ... ok
-postgres-restore-1  | 
+postgres-restore-1  |
 postgres-restore-1  | initdb: warning: enabling "trust" authentication for local connections
 postgres-restore-1  | initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
-postgres-restore-1  | 
+postgres-restore-1  |
 postgres-restore-1  | Success. You can now start the database server using:
-postgres-restore-1  | 
+postgres-restore-1  |
 postgres-restore-1  |     pg_ctl -D /var/lib/postgresql/data -l logfile start
-postgres-restore-1  | 
+postgres-restore-1  |
 postgres-restore-1  | waiting for server to start....2026-12-22 18:03:41.730 UTC [48] LOG:  starting PostgreSQL 17.5 (Debian 17.5-1.pgdg110+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit
 postgres-restore-1  | 2026-12-22 18:03:41.731 UTC [48] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
 postgres-restore-1  | 2026-12-22 18:03:41.732 UTC [51] LOG:  database system was shut down at 2026-12-22 18:03:41 UTC
@@ -202,8 +202,8 @@ postgres-restore-1  | 2026-12-22 18:03:41.734 UTC [48] LOG:  database system is 
 postgres-restore-1  |  done
 postgres-restore-1  | server started
 postgres-restore-1  | CREATE DATABASE
-postgres-restore-1  | 
-postgres-restore-1  | 
+postgres-restore-1  |
+postgres-restore-1  |
 postgres-restore-1  | /usr/local/bin/docker-entrypoint.sh: sourcing /docker-entrypoint-initdb.d/10_postgis.sh
 postgres-restore-1  | CREATE DATABASE
 postgres-restore-1  | Loading PostGIS extensions into template_postgis
@@ -219,7 +219,7 @@ postgres-pitr-1     | 2026-12-22 18:03:25.656 UTC [17] LOG:  restored log file "
 postgres-restore-1  | CREATE EXTENSION
 postgres-restore-1  | You are now connected to database "p4gate" as user "p4gate".
 postgres-restore-1  | DO
-postgres-restore-1  | 
+postgres-restore-1  |
 postgres-restore-1  | 2026-12-22 18:03:42.465 UTC [48] LOG:  received fast shutdown request
 postgres-restore-1  | waiting for server to shut down....2026-12-22 18:03:42.466 UTC [48] LOG:  aborting any active transactions
 postgres-restore-1  | 2026-12-22 18:03:42.466 UTC [48] LOG:  background worker "logical replication launcher" (PID 54) exited with exit code 1
@@ -237,9 +237,9 @@ postgres-1          | 2026-12-22 18:02:45.228 UTC [50] LOG:  checkpoint complete
 postgres-1          | 2026-12-22 18:02:45.233 UTC [49] LOG:  database system is shut down
 postgres-1          |  done
 postgres-1          | server stopped
-postgres-1          | 
+postgres-1          |
 postgres-1          | PostgreSQL init process complete; ready for start up.
-postgres-1          | 
+postgres-1          |
 postgres-1          | 2026-12-22 18:02:45.290 UTC [1] LOG:  starting PostgreSQL 17.5 (Debian 17.5-1.pgdg110+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit
 postgres-1          | 2026-12-22 18:02:45.290 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
 postgres-1          | 2026-12-22 18:02:45.290 UTC [1] LOG:  listening on IPv6 address "::", port 5432
@@ -292,7 +292,7 @@ controller-1        | {"build_id":"bld-7e8db817929d1d4e","build_identity":"seaso
 controller-1        | INFO:     127.0.0.1:50554 - "GET /readyz HTTP/1.1" 200 OK
 controller-1        | INFO:     127.0.0.1:50566 - "GET /readyz HTTP/1.1" 200 OK
 controller-1        | INFO:     127.0.0.1:35384 - "GET /readyz HTTP/1.1" 200 OK
-postgres-replica-1  | 101226/101226 kB (100%), 1/1 tablespace                                         
+postgres-replica-1  | 101226/101226 kB (100%), 1/1 tablespace
 icecast-1           | [2026-12-22  18:02:46] WARN util/util_test_file_modes Requesting file status for "/usr/local/icecast/logs" failed
 postgres-restore-1  | 2026-12-22 18:03:42.805 UTC [49] LOG:  checkpoint complete: wrote 4453 buffers (27.2%); 0 WAL file(s) added, 0 removed, 2 recycled; write=0.047 s, sync=0.289 s, total=0.339 s; sync files=963, longest=0.001 s, average=0.001 s; distance=34775 kB, estimate=34775 kB; lsn=0/36D7580, redo lsn=0/36D7580
 icecast-1           | [2026-12-22  18:02:46] INFO stats/_stats_thread stats thread started
@@ -419,9 +419,9 @@ icecast-1           | [2026-12-22  18:03:27] INFO util/util_conv_string converti
 icecast-1           | [2026-12-22  18:03:27] INFO event-stream/event_stream_queue event queued
 icecast-1           | [2026-12-22  18:03:27] INFO event-stream/event_stream_queue event queued
 icecast-1           | [2026-12-22  18:03:27] INFO source/get_next_buffer End of Stream /seasonalweather.mp3
-postgres-1          | 
+postgres-1          |
 postgres-1          | PostgreSQL Database directory appears to contain a database; Skipping initialization
-postgres-1          | 
+postgres-1          |
 postgres-1          | 2026-12-22 18:03:11.216 UTC [1] LOG:  starting PostgreSQL 17.5 (Debian 17.5-1.pgdg110+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit
 postgres-1          | 2026-12-22 18:03:11.216 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
 postgres-1          | 2026-12-22 18:03:11.216 UTC [1] LOG:  listening on IPv6 address "::", port 5432
@@ -437,9 +437,9 @@ postgres-1          | 2026-12-22 18:03:23.219 UTC [28] LOG:  checkpoint starting
 postgres-1          | 2026-12-22 18:03:23.224 UTC [28] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 2 recycled; write=0.001 s, sync=0.002 s, total=0.006 s; sync files=3, longest=0.001 s, average=0.001 s; distance=32768 kB, estimate=47513 kB; lsn=0/D000080, redo lsn=0/D000028
 postgres-1          | 2026-12-22 18:03:24.473 UTC [276] LOG:  restore point "p6_gate_20261222T180243Z_282134" created at 0/E000688
 postgres-1          | 2026-12-22 18:03:24.473 UTC [276] STATEMENT:  SELECT pg_create_restore_point('p6_gate_20261222T180243Z_282134')
-postgres-1          | 
+postgres-1          |
 postgres-1          | PostgreSQL Database directory appears to contain a database; Skipping initialization
-postgres-1          | 
+postgres-1          |
 postgres-1          | 2026-12-22 18:03:27.936 UTC [1] LOG:  starting PostgreSQL 17.5 (Debian 17.5-1.pgdg110+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit
 postgres-1          | 2026-12-22 18:03:27.936 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
 postgres-1          | 2026-12-22 18:03:27.936 UTC [1] LOG:  listening on IPv6 address "::", port 5432
@@ -457,9 +457,9 @@ postgres-replica-1  | 2026-12-22 18:03:32.533 UTC [59] LOG:  started streaming W
 postgres-restore-1  | 2026-12-22 18:03:42.809 UTC [48] LOG:  database system is shut down
 postgres-restore-1  |  done
 postgres-restore-1  | server stopped
-postgres-restore-1  | 
+postgres-restore-1  |
 postgres-restore-1  | PostgreSQL init process complete; ready for start up.
-postgres-restore-1  | 
+postgres-restore-1  |
 postgres-restore-1  | 2026-12-22 18:03:42.875 UTC [1] LOG:  starting PostgreSQL 17.5 (Debian 17.5-1.pgdg110+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit
 postgres-restore-1  | 2026-12-22 18:03:42.875 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
 postgres-restore-1  | 2026-12-22 18:03:42.875 UTC [1] LOG:  listening on IPv6 address "::", port 5432
@@ -496,36 +496,36 @@ icecast-1           | [2026-12-22  18:03:28] INFO event-stream/event_stream_queu
 icecast-1           | [2026-12-22  18:03:32] INFO admin/admin_handle_request Received admin command metadata on mount '/seasonalweather.mp3'
 icecast-1           | [2026-12-22  18:03:32] WARN admin/admin_enforce_unsafe Client 0x55ca3e978b30 (role=legacy-global-source, acl=legacy-global-source, username=source) uses safe method GET on /admin/metadata
 icecast-1           | [2026-12-22  18:03:32] WARN admin/command_metadata Metadata request mountpoint /seasonalweather.mp3 contains "song" but also "artist" and/or "title"
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 112, char 40-45:
 liquidsoap-1        |   full_active = full_alert.current() != null() or full_alert.length() > 0
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 113, char 42-47:
 liquidsoap-1        |   voice_active = voice_alert.current() != null() or voice_alert.length() > 0
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 135, char 25-30:
 liquidsoap-1        |   if source.current() != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 165, char 23-28:
 liquidsoap-1        |   if publication_id != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | Warning, at /etc/seasonalweather/radio.liq, line 180, char 2-22: the notation !x for references is deprecated, please use x() instead.
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 18, char 17-25:
 liquidsoap-1        | def env_or(name, fallback) =
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 6: Top-level variable fallback is overridden!
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 131, char 28-34:
 liquidsoap-1        | def sw_reset_request_source(source) =
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 6: Top-level variable source is overridden!
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 163, char 20-28:
 liquidsoap-1        | def sw_output_track(metadata) =
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 6: Top-level variable metadata is overridden!
 liquidsoap-1        | 2026/12/22 18:02:47 >>> LOG START
 liquidsoap-1        | 2026/12/22 18:02:46 [ffmpeg.filter.bitstream:3] No valid mode found for filter smpte436m_to_eia608!
@@ -719,57 +719,57 @@ liquidsoap-1        | 2026/12/22 18:03:27 [cycle:3] Prepared "/var/lib/seasonalw
 liquidsoap-1        | 2026/12/22 18:03:27 [decoder.ffmpeg.internal:3] Frame format change detected!
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 105, char 24-29:
 liquidsoap-1        |   if cycle.current() != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 112, char 40-45:
 liquidsoap-1        |   full_active = full_alert.current() != null() or full_alert.length() > 0
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 113, char 42-47:
 liquidsoap-1        |   voice_active = voice_alert.current() != null() or voice_alert.length() > 0
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 135, char 25-30:
 liquidsoap-1        |   if source.current() != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 165, char 23-28:
 liquidsoap-1        |   if publication_id != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | Warning, at /etc/seasonalweather/radio.liq, line 180, char 2-22: the notation !x for references is deprecated, please use x() instead.
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 105, char 24-29:
 liquidsoap-1        |   if cycle.current() != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 112, char 40-45:
 liquidsoap-1        |   full_active = full_alert.current() != null() or full_alert.length() > 0
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 113, char 42-47:
 liquidsoap-1        |   voice_active = voice_alert.current() != null() or voice_alert.length() > 0
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 135, char 25-30:
 liquidsoap-1        |   if source.current() != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 165, char 23-28:
 liquidsoap-1        |   if publication_id != null() then
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 5: Deprecated: use `null`
 liquidsoap-1        | Warning, at /etc/seasonalweather/radio.liq, line 180, char 2-22: the notation !x for references is deprecated, please use x() instead.
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 18, char 17-25:
 liquidsoap-1        | def env_or(name, fallback) =
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 6: Top-level variable fallback is overridden!
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 131, char 28-34:
 liquidsoap-1        | def sw_reset_request_source(source) =
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 6: Top-level variable source is overridden!
 liquidsoap-1        | At /etc/seasonalweather/radio.liq, line 163, char 20-28:
 liquidsoap-1        | def sw_output_track(metadata) =
-liquidsoap-1        | 
+liquidsoap-1        |
 liquidsoap-1        | Warning 6: Top-level variable metadata is overridden!
 liquidsoap-1        | 2026/12/22 18:03:28 >>> LOG START
 liquidsoap-1        | 2026/12/22 18:03:27 [ffmpeg.filter.bitstream:3] No valid mode found for filter smpte436m_to_eia608!
