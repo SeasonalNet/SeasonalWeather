@@ -2,12 +2,30 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import httpx2
 
+from ..observability.metrics import MetricsRegistry
+
 DEFAULT_UA = "SeasonalWeather/2.0 (automated IP radio system for weather; contact: info@seasonalnet.org)"
+
+
+def _bounded(value: object, fallback: str = "other") -> str:
+    text = str(value or "").strip().lower().replace("-", "_")
+    if not text or len(text) > 32 or any(not char.isalnum() and char != "_" for char in text):
+        return fallback
+    return text
+
+
+def _first_value(item: dict[str, Any], keys: tuple[str, ...], fallback: str | None = None) -> str | None:
+    for key in keys:
+        value = item.get(key)
+        if value is not None:
+            return cast(str, value)
+    return fallback
 
 
 @dataclass(frozen=True)
@@ -28,7 +46,13 @@ class NWSProduct:
 
 
 class NWSApi:
-    def __init__(self, timeout: float = 8.0, user_agent: str = DEFAULT_UA) -> None:
+    def __init__(
+        self,
+        timeout: float = 8.0,
+        user_agent: str = DEFAULT_UA,
+        metrics: MetricsRegistry | None = None,
+    ) -> None:
+        self._metrics = metrics
         self._client = httpx2.AsyncClient(
             timeout=timeout,
             headers={
@@ -48,24 +72,121 @@ class NWSApi:
         *,
         attempts: int = 4,
         max_response_bytes: int | None = None,
+        operation: str = "request",
+        mode: str = "live",
     ) -> dict[str, Any]:
-        # simple retry loop
         last_exc: Exception | None = None
-        for attempt in range(max(1, attempts)):
+        total_attempts = max(1, attempts)
+        for attempt in range(total_attempts):
+            started = time.monotonic()
+            response = None
             try:
-                r = await self._client.get(url, params=params)
-                r.raise_for_status()
-                if max_response_bytes is not None and len(r.content) > max_response_bytes:
+                response = await self._client.get(url, params=params)
+                self._record_response_metrics(operation, mode, response, time.monotonic() - started)
+                response.raise_for_status()
+                if max_response_bytes is not None and len(response.content) > max_response_bytes:
                     raise ValueError("NWS response exceeded the bounded response size")
-                payload: dict[str, Any] = r.json()
+                payload: dict[str, Any] = response.json()
                 return payload
-            except Exception as e:
-                last_exc = e
-                await asyncio.sleep(0.4 * (attempt + 1))
+            except Exception as exc:
+                last_exc = exc
+                if response is None:
+                    self._record_transport_failure(operation, mode, exc, time.monotonic() - started)
+                if attempt + 1 >= total_attempts:
+                    break
+                backoff = 0.4 * (attempt + 1)
+                self._record_retry(
+                    operation, "throttled" if response is not None and response.status_code == 429 else "failure"
+                )
+                self._record_backoff(operation, backoff)
+                await asyncio.sleep(backoff)
         raise RuntimeError(f"NWS API request failed: {url}") from last_exc
 
+    def _record_transport_failure(self, operation: str, mode: str, exc: Exception, latency: float) -> None:
+        status = "timeout" if isinstance(exc, (TimeoutError, httpx2.TimeoutException)) else "transport_error"
+        self._record_request(operation, mode, status, latency, 0)
+        if status == "timeout":
+            self._record_timeout(operation)
+
+    def _record_response_metrics(self, operation: str, mode: str, response: httpx2.Response, latency: float) -> None:
+        self._record_request(operation, mode, f"{response.status_code // 100}xx", latency, len(response.content))
+        self._record_cacheability(operation, response.headers.get("cache-control"))
+        if response.status_code == 429:
+            self._record_throttled(operation)
+
+    def _record_request(self, operation: str, mode: str, status: str, latency: float, response_bytes: int) -> None:
+        metrics = self._metrics
+        if metrics is None:
+            return
+        labels = {
+            "client": "nws_api",
+            "mode": mode if mode in {"live", "backfill"} else "live",
+            "operation": _bounded(operation),
+            "status": _bounded(status),
+        }
+        _ = metrics.safe_inc("seasonalweather_outbound_requests_total", labels=labels)
+        _ = metrics.safe_observe(
+            "seasonalweather_outbound_request_duration_seconds",
+            max(0.0, latency),
+            labels={k: labels[k] for k in ("client", "mode", "operation")},
+        )
+        if response_bytes > 0:
+            _ = metrics.safe_inc(
+                "seasonalweather_outbound_response_bytes_total",
+                response_bytes,
+                labels={k: labels[k] for k in ("client", "mode", "operation")},
+            )
+
+    def _record_retry(self, operation: str, reason: str) -> None:
+        if self._metrics is not None:
+            _ = self._metrics.safe_inc(
+                "seasonalweather_outbound_retries_total",
+                labels={"client": "nws_api", "operation": _bounded(operation), "reason": _bounded(reason)},
+            )
+
+    def _record_backoff(self, operation: str, seconds: float) -> None:
+        if self._metrics is not None:
+            _ = self._metrics.safe_observe(
+                "seasonalweather_outbound_backoff_seconds",
+                seconds,
+                labels={"client": "nws_api", "operation": _bounded(operation)},
+            )
+
+    def _record_throttled(self, operation: str) -> None:
+        if self._metrics is not None:
+            _ = self._metrics.safe_inc(
+                "seasonalweather_outbound_throttled_total",
+                labels={"client": "nws_api", "operation": _bounded(operation)},
+            )
+
+    def _record_timeout(self, operation: str) -> None:
+        if self._metrics is not None:
+            _ = self._metrics.safe_inc(
+                "seasonalweather_outbound_timeouts_total",
+                labels={"client": "nws_api", "operation": _bounded(operation)},
+            )
+
+    def _record_cacheability(self, operation: str, value: str | None) -> None:
+        if self._metrics is None:
+            return
+        text = (value or "").lower()
+        cacheability = next(
+            (item for item in ("public", "private", "no_store") if item in text), "absent" if not text else "other"
+        )
+        _ = self._metrics.safe_inc(
+            "seasonalweather_outbound_cacheability_total",
+            labels={"client": "nws_api", "operation": _bounded(operation), "cacheability": cacheability},
+        )
+
     async def recovery_json(self, path: str, params: dict[str, str] | None = None) -> dict[str, Any]:
-        return await self._get_json(f"https://api.weather.gov/{path}", params, attempts=1, max_response_bytes=2_000_000)
+        return await self._get_json(
+            f"https://api.weather.gov/{path}",
+            params,
+            attempts=1,
+            max_response_bytes=2_000_000,
+            operation="recovery",
+            mode="backfill",
+        )
 
     @staticmethod
     def _issuance_sort_key(value: str | None) -> dt.datetime:
@@ -79,6 +200,32 @@ class NWSApi:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=dt.UTC)
         return parsed.astimezone(dt.UTC)
+
+    @staticmethod
+    def _product_items(data: dict[str, Any]) -> list[dict[str, Any]]:
+        for key in ("products", "@graph", "graph"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return value
+        return []
+
+    @staticmethod
+    def _product_reference(item: dict[str, Any], product_type: str, wfo: str) -> NWSProductReference | None:
+        pid = _first_value(item, ("id", "@id", "productId"))
+        if not isinstance(pid, str) or not pid.strip():
+            return None
+        return NWSProductReference(
+            product_id=pid.rstrip("/").split("/")[-1],
+            issuance_time=_first_value(item, ("issuanceTime", "issuance_time")),
+            product_type=_first_value(item, ("productCode", "product_code"), product_type),
+            wfo=_first_value(item, ("issuingOffice", "wfo", "wfoCode"), wfo),
+        )
+
+    @classmethod
+    def _build_product_references(
+        cls, items: list[dict[str, Any]], product_type: str, wfo: str
+    ) -> list[NWSProductReference]:
+        return [ref for item in items if (ref := cls._product_reference(item, product_type, wfo)) is not None]
 
     async def list_product_references(
         self,
@@ -99,32 +246,20 @@ class NWSApi:
         url = f"https://api.weather.gov/products/types/{product_type}/locations/{wfo}"
         data = await self._get_json(url)
 
-        items: list[dict[str, Any]] = []
-        if isinstance(data.get("products"), list):
-            items = data["products"]
-        elif isinstance(data.get("@graph"), list):
-            items = data["@graph"]
-        elif isinstance(data.get("graph"), list):
-            items = data["graph"]
+        items = self._product_items(data)
 
-        refs: list[NWSProductReference] = []
-        for item in items:
-            pid = item.get("id") or item.get("@id") or item.get("productId")
-            if not isinstance(pid, str) or not pid.strip():
-                continue
-            refs.append(
-                NWSProductReference(
-                    product_id=pid.rstrip("/").split("/")[-1],
-                    issuance_time=item.get("issuanceTime") or item.get("issuance_time"),
-                    product_type=(item.get("productCode") or item.get("product_code") or product_type),
-                    wfo=(item.get("issuingOffice") or item.get("wfo") or item.get("wfoCode") or wfo),
-                )
-            )
-
+        refs = self._build_product_references(items, product_type, wfo)
         refs.sort(
             key=lambda item: self._issuance_sort_key(item.issuance_time),
             reverse=True,
         )
+        metrics = getattr(self, "_metrics", None)
+        if metrics is not None:
+            _ = metrics.safe_inc(
+                "seasonalweather_outbound_products_total",
+                float(len(refs)),
+                labels={"client": "nws_api", "office": _bounded(wfo), "product_type": _bounded(product_type)},
+            )
         if limit is not None:
             return refs[: max(0, int(limit))]
         return refs
@@ -139,13 +274,24 @@ class NWSApi:
         text = data.get("productText") or data.get("product_text") or data.get("text")
         if not isinstance(text, str) or not text.strip():
             return None
-        return NWSProduct(
+        product = NWSProduct(
             product_id=product_id,
             product_text=text,
             issuance_time=data.get("issuanceTime") or data.get("issuance_time"),
             product_type=data.get("productCode") or data.get("product_code"),
             wfo=data.get("issuingOffice") or data.get("wfo") or data.get("wfoCode"),
         )
+        metrics = getattr(self, "_metrics", None)
+        if metrics is not None:
+            _ = metrics.safe_inc(
+                "seasonalweather_outbound_products_total",
+                labels={
+                    "client": "nws_api",
+                    "office": _bounded(product.wfo),
+                    "product_type": _bounded(product.product_type),
+                },
+            )
+        return product
 
     async def point_forecast_periods(self, lat: float, lon: float) -> list[dict[str, Any]]:
         point = await self._get_json(f"https://api.weather.gov/points/{lat:.4f},{lon:.4f}")

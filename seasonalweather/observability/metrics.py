@@ -127,6 +127,14 @@ class MetricsRegistry:
             self._ensure_series_capacity(definition, key, self._values)
             self._values[key] = self._values.get(key, 0.0) + normalized_value
 
+    def safe_inc(self, name: str, value: float = 1.0, *, labels: Mapping[str, object] | None = None) -> bool:
+        """Record optional telemetry without affecting the instrumented work."""
+        try:
+            self.inc(name, value, labels=labels)
+        except MetricError:
+            return False
+        return True
+
     def set(self, name: str, value: float, *, labels: Mapping[str, object] | None = None) -> None:
         normalized_value = _metric_value(value, allow_negative=True, kind="gauge value")
         definition, key = self._key(name, labels)
@@ -135,6 +143,13 @@ class MetricsRegistry:
         with self._lock:
             self._ensure_series_capacity(definition, key, self._values)
             self._values[key] = normalized_value
+
+    def safe_set(self, name: str, value: float, *, labels: Mapping[str, object] | None = None) -> bool:
+        try:
+            self.set(name, value, labels=labels)
+        except MetricError:
+            return False
+        return True
 
     def set_one_hot(self, name: str, label: str, value: str) -> None:
         """Set one labeled gauge state and remove the previously active state."""
@@ -162,6 +177,13 @@ class MetricsRegistry:
                 if normalized_value <= bucket:
                     counts[index] += 1
             self._histograms[key] = (counts, total + normalized_value, observations + 1)
+
+    def safe_observe(self, name: str, value: float, *, labels: Mapping[str, object] | None = None) -> bool:
+        try:
+            self.observe(name, value, labels=labels)
+        except MetricError:
+            return False
+        return True
 
     def render(self) -> str:
         lines: list[str] = []
@@ -414,6 +436,60 @@ def _number(value: float) -> str:
 def create_default_metrics() -> MetricsRegistry:
     registry = MetricsRegistry()
     registry.register_counter(
+        "seasonalweather_outbound_requests_total",
+        "Bounded outbound HTTP request attempts by client and operation.",
+        labels=("client", "mode", "operation", "status"),
+        max_series=128,
+    )
+    registry.register_histogram(
+        "seasonalweather_outbound_request_duration_seconds",
+        "Bounded outbound request latency in seconds.",
+        labels=("client", "mode", "operation"),
+        max_series=64,
+    )
+    registry.register_counter(
+        "seasonalweather_outbound_response_bytes_total",
+        "Bytes received from bounded outbound requests.",
+        labels=("client", "mode", "operation"),
+        max_series=64,
+    )
+    registry.register_counter(
+        "seasonalweather_outbound_retries_total",
+        "Outbound retries by bounded client operation and reason.",
+        labels=("client", "operation", "reason"),
+        max_series=64,
+    )
+    registry.register_histogram(
+        "seasonalweather_outbound_backoff_seconds",
+        "Outbound retry backoff duration in seconds.",
+        labels=("client", "operation"),
+        max_series=32,
+    )
+    registry.register_counter(
+        "seasonalweather_outbound_throttled_total",
+        "Outbound responses classified as throttled.",
+        labels=("client", "operation"),
+        max_series=32,
+    )
+    registry.register_counter(
+        "seasonalweather_outbound_timeouts_total",
+        "Outbound requests that timed out.",
+        labels=("client", "operation"),
+        max_series=32,
+    )
+    registry.register_counter(
+        "seasonalweather_outbound_cacheability_total",
+        "Outbound responses classified by bounded cacheability.",
+        labels=("client", "operation", "cacheability"),
+        max_series=64,
+    )
+    registry.register_counter(
+        "seasonalweather_outbound_products_total",
+        "Outbound product attribution by bounded product and office.",
+        labels=("client", "office", "product_type"),
+        max_series=64,
+    )
+    registry.register_counter(
         "seasonalweather_api_requests_total",
         "HTTP requests handled by the controller.",
         labels=("method", "route", "status"),
@@ -422,6 +498,78 @@ def create_default_metrics() -> MetricsRegistry:
         "seasonalweather_api_request_duration_seconds",
         "Controller HTTP request duration in seconds.",
         labels=("method", "route"),
+    )
+    registry.register_counter(
+        "seasonalweather_api_request_bytes_total",
+        "Inbound and outbound API bytes observed at the HTTP boundary.",
+        labels=("direction", "method", "route"),
+        max_series=128,
+    )
+    registry.register_gauge(
+        "seasonalweather_api_concurrent_requests",
+        "Current number of in-flight HTTP requests.",
+    )
+    registry.register_counter(
+        "seasonalweather_api_authentication_total",
+        "Authentication exchanges and decisions by bounded operation and result.",
+        labels=("operation", "result"),
+        max_series=32,
+    )
+    registry.register_counter(
+        "seasonalweather_api_rate_limit_total",
+        "API rate-limit decisions by route and bounded result.",
+        labels=("route", "result"),
+        max_series=64,
+    )
+    registry.register_counter(
+        "seasonalweather_api_sse_sessions_total",
+        "SSE session lifecycle events.",
+        labels=("result",),
+        max_series=8,
+    )
+    registry.register_gauge(
+        "seasonalweather_api_sse_sessions_active",
+        "Current number of active SSE sessions.",
+    )
+    registry.register_counter(
+        "seasonalweather_api_upload_bytes_total",
+        "Uploaded audio bytes by bounded route and result.",
+        labels=("route", "result"),
+        max_series=16,
+    )
+    registry.register_counter(
+        "seasonalweather_api_idempotency_total",
+        "Idempotency outcomes by bounded route and result.",
+        labels=("route", "result"),
+        max_series=64,
+    )
+    registry.register_counter(
+        "seasonalweather_api_expensive_requests_total",
+        "Requests to bounded expensive API route classes.",
+        labels=("route",),
+        max_series=64,
+    )
+    registry.register_gauge(
+        "seasonalweather_swwp_sessions_active",
+        "Current number of active SWWP worker sessions.",
+    )
+    registry.register_counter(
+        "seasonalweather_swwp_sessions_total",
+        "SWWP worker session lifecycle events.",
+        labels=("result",),
+        max_series=16,
+    )
+    registry.register_counter(
+        "seasonalweather_swwp_messages_total",
+        "SWWP messages transferred by bounded direction.",
+        labels=("direction",),
+        max_series=8,
+    )
+    registry.register_counter(
+        "seasonalweather_swwp_bytes_total",
+        "SWWP bytes transferred by bounded direction.",
+        labels=("direction",),
+        max_series=8,
     )
     registry.register_gauge(
         "seasonalweather_lifecycle_ready",

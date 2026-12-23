@@ -49,12 +49,13 @@ from typing import Any
 
 import httpx2
 
-from .cap_ledger import CapLedger
+from ..observability.metrics import MetricsRegistry
 from ..same.locations import (
     normalize_same_allow_set,
     normalize_same_location,
     same_locations_intersect_service_area,
 )
+from .cap_ledger import CapLedger
 
 log = logging.getLogger("seasonalweather.ipaws")
 
@@ -394,6 +395,7 @@ class IpawsCapPoller:
         ledger_max_age_days: int = 14,
         database: Any | None = None,
         diagnostic_sink: object | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self.out_queue = out_queue
         self.poll_seconds = max(30, int(poll_seconds))
@@ -413,6 +415,7 @@ class IpawsCapPoller:
             database=database,
         )
         self._diagnostic_sink = diagnostic_sink
+        self._metrics = metrics
 
         self._client: httpx2.AsyncClient | None = None
 
@@ -456,6 +459,21 @@ class IpawsCapPoller:
     async def _fetch_xml(self) -> str:
         client = await self._get_client()
         resp = await client.get(self.url)
+        if self._metrics is not None:
+            _ = self._metrics.safe_inc(
+                "seasonalweather_outbound_requests_total",
+                labels={
+                    "client": "ipaws_cap",
+                    "mode": "live",
+                    "operation": "alerts",
+                    "status": f"{resp.status_code // 100}xx",
+                },
+            )
+            _ = self._metrics.safe_inc(
+                "seasonalweather_outbound_response_bytes_total",
+                len(resp.content),
+                labels={"client": "ipaws_cap", "mode": "live", "operation": "alerts"},
+            )
         resp.raise_for_status()
         return resp.text
 

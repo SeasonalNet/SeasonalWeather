@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import re
@@ -86,6 +87,24 @@ from .worker_sessions import (
 )
 
 _CODE_RE = re.compile(r"[^a-z0-9_-]+")
+_ACTIVE_REQUEST: contextvars.ContextVar[Request | None] = contextvars.ContextVar(
+    "seasonalweather_api_request", default=None
+)
+
+
+def _api_metric(name: str, *, value: float = 1.0, labels: Mapping[str, object] | None = None) -> None:
+    request = _ACTIVE_REQUEST.get()
+    metrics = getattr(getattr(request, "app", None), "state", None)
+    registry = getattr(metrics, "metrics", None)
+    if registry is not None:
+        _ = registry.safe_inc(name, value, labels=labels)
+
+
+def _api_metric_set(name: str, value: float, *, labels: Mapping[str, object] | None = None) -> None:
+    request = _ACTIVE_REQUEST.get()
+    registry = getattr(getattr(getattr(request, "app", None), "state", None), "metrics", None)
+    if registry is not None:
+        _ = registry.safe_set(name, value, labels=labels)
 
 
 def _new_request_id() -> str:
@@ -260,8 +279,10 @@ async def _execute_command(
         raise HTTPException(status_code=409, detail={"code": "idempotency_conflict", "message": str(exc)}) from exc
 
     if replayed:
+        _api_metric("seasonalweather_api_idempotency_total", labels={"route": "command", "result": "replayed"})
         return _command_accepted(record, replayed=True)
 
+    _api_metric("seasonalweather_api_idempotency_total", labels={"route": "command", "result": "created"})
     record = await store.mark_running(record.command_id)
     try:
         result = await action()
@@ -301,7 +322,9 @@ async def _admit_async_command(
     except IdempotencyConflictError as exc:
         raise HTTPException(status_code=409, detail={"code": "idempotency_conflict", "message": str(exc)}) from exc
     if replayed:
+        _api_metric("seasonalweather_api_idempotency_total", labels={"route": "command", "result": "replayed"})
         return _command_accepted(record, replayed=True)
+    _api_metric("seasonalweather_api_idempotency_total", labels={"route": "command", "result": "created"})
     try:
         await admission()
     except ControlError as exc:
@@ -322,6 +345,92 @@ def _detail_code_message(detail: Any) -> tuple[str, str, dict[str, Any]]:
         details = raw_details if isinstance(raw_details, dict) else {}
         return code, message, details
     return "http_error", str(detail or "HTTP error"), {}
+
+
+def _record_api_request_metrics(
+    metrics_registry: MetricsRegistry,
+    request: Request,
+    response: Response | None,
+    started: float,
+) -> None:
+    route = request.scope.get("route")
+    route_name = str(getattr(route, "path", "unknown"))[:128]
+    status = str(response.status_code if response is not None else 500)
+    status_class = f"{status[0]}xx" if status and status[0].isdigit() else "5xx"
+    labels = {"method": request.method, "route": route_name}
+    _ = metrics_registry.safe_inc("seasonalweather_api_requests_total", labels={**labels, "status": status_class})
+    _ = metrics_registry.safe_observe(
+        "seasonalweather_api_request_duration_seconds", max(0.0, time.monotonic() - started), labels=labels
+    )
+    content_length = request.headers.get("content-length")
+    _record_api_request_bytes(metrics_registry, request, response, labels)
+    _record_api_request_special(metrics_registry, request, route_name, status, content_length)
+
+
+def _record_api_request_bytes(
+    metrics_registry: MetricsRegistry, request: Request, response: Response | None, labels: dict[str, str]
+) -> None:
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit():
+        _ = metrics_registry.safe_inc(
+            "seasonalweather_api_request_bytes_total", float(content_length), labels={"direction": "inbound", **labels}
+        )
+    if response is not None and response.headers.get("content-length", "").isdigit():
+        _ = metrics_registry.safe_inc(
+            "seasonalweather_api_request_bytes_total",
+            float(response.headers["content-length"]),
+            labels={"direction": "outbound", **labels},
+        )
+
+
+def _auth_metric_operation(path: str) -> str:
+    if path.endswith("/token"):
+        return "exchange"
+    if path.endswith("/revoke"):
+        return "revoke"
+    return "other"
+
+
+def _record_api_request_special(
+    metrics_registry: MetricsRegistry, request: Request, route_name: str, status: str, content_length: str | None
+) -> None:
+    result = "success" if status.startswith("2") else "rejected"
+    _record_auth_and_rate_metrics(metrics_registry, request, route_name, status, result)
+    _record_sse_upload_and_expensive_metrics(metrics_registry, request, route_name, status, content_length, result)
+
+
+def _record_auth_and_rate_metrics(
+    metrics_registry: MetricsRegistry, request: Request, route_name: str, status: str, result: str
+) -> None:
+    if request.url.path.startswith("/v1/auth/"):
+        _ = metrics_registry.safe_inc(
+            "seasonalweather_api_authentication_total",
+            labels={"operation": _auth_metric_operation(request.url.path), "result": result},
+        )
+    if status == "429":
+        _ = metrics_registry.safe_inc(
+            "seasonalweather_api_rate_limit_total", labels={"route": route_name, "result": "limited"}
+        )
+
+
+def _record_sse_upload_and_expensive_metrics(
+    metrics_registry: MetricsRegistry,
+    request: Request,
+    route_name: str,
+    status: str,
+    content_length: str | None,
+    result: str,
+) -> None:
+    if request.url.path == "/v1/events" and status.startswith("4"):
+        _ = metrics_registry.safe_inc("seasonalweather_api_sse_sessions_total", labels={"result": "rejected"})
+    if request.url.path == "/v1/uploads/audio":
+        _ = metrics_registry.safe_inc(
+            "seasonalweather_api_upload_bytes_total",
+            float(content_length or 0) if str(content_length or "0").isdigit() else 0.0,
+            labels={"route": route_name, "result": result},
+        )
+    if request.url.path in {"/v1/alerts", "/v1/commands", "/v1/uploads/audio"}:
+        _ = metrics_registry.safe_inc("seasonalweather_api_expensive_requests_total", labels={"route": route_name})
 
 
 def create_app(
@@ -382,16 +491,30 @@ def create_app(
     app.state.metrics = metrics_registry
     app.state.instance_id = instance_id
     app.state.swwp_manager = swwp_manager
+    app.state.api_concurrent_requests = 0
+    app.state.sse_sessions_active = 0
     install_openapi(app)
 
     if swwp_manager is not None and swwp_session_factory is not None:
 
         async def connect_worker(websocket: WebSocket) -> None:
-            await run_live_worker_session(
-                cast(WorkerSocket, websocket),
-                manager=swwp_manager,
-                session_factory=swwp_session_factory,
+            _ = metrics_registry.safe_inc("seasonalweather_swwp_sessions_total", labels={"result": "started"})
+            _ = metrics_registry.safe_set(
+                "seasonalweather_swwp_sessions_active", float(getattr(app.state, "swwp_sessions_active", 0) + 1)
             )
+            app.state.swwp_sessions_active = getattr(app.state, "swwp_sessions_active", 0) + 1
+            try:
+                await run_live_worker_session(
+                    cast(WorkerSocket, websocket),
+                    manager=swwp_manager,
+                    session_factory=swwp_session_factory,
+                )
+            finally:
+                app.state.swwp_sessions_active = max(0, getattr(app.state, "swwp_sessions_active", 1) - 1)
+                _ = metrics_registry.safe_set(
+                    "seasonalweather_swwp_sessions_active", float(app.state.swwp_sessions_active)
+                )
+                _ = metrics_registry.safe_inc("seasonalweather_swwp_sessions_total", labels={"result": "closed"})
 
         install_live_worker_route(
             app,
@@ -409,6 +532,11 @@ def create_app(
         request.state.request_id = request_id
         started = time.monotonic()
         response: Response | None = None
+        request_token = _ACTIVE_REQUEST.set(request)
+        app.state.api_concurrent_requests = getattr(app.state, "api_concurrent_requests", 0) + 1
+        _ = metrics_registry.safe_set(
+            "seasonalweather_api_concurrent_requests", float(app.state.api_concurrent_requests)
+        )
         with (
             bind_trace_context(trace),
             bind_correlation(
@@ -437,19 +565,12 @@ def create_app(
                 else:
                     response = await call_next(request)
             finally:
-                route = request.scope.get("route")
-                route_name = str(getattr(route, "path", "unknown"))[:128]
-                status = str(response.status_code if response is not None else 500)
-                status_class = f"{status[0]}xx" if status and status[0].isdigit() else "5xx"
-                metrics_registry.inc(
-                    "seasonalweather_api_requests_total",
-                    labels={"method": request.method, "route": route_name, "status": status_class},
+                _record_api_request_metrics(metrics_registry, request, response, started)
+                app.state.api_concurrent_requests = max(0, getattr(app.state, "api_concurrent_requests", 1) - 1)
+                _ = metrics_registry.safe_set(
+                    "seasonalweather_api_concurrent_requests", float(app.state.api_concurrent_requests)
                 )
-                metrics_registry.observe(
-                    "seasonalweather_api_request_duration_seconds",
-                    max(0.0, time.monotonic() - started),
-                    labels={"method": request.method, "route": route_name},
-                )
+                _ACTIVE_REQUEST.reset(request_token)
             if response is None:
                 raise RuntimeError("request middleware completed without a response")
             response.headers["X-Request-ID"] = request_id
@@ -1324,6 +1445,9 @@ def create_app(
         principal: ApiPrincipal = Depends(require_route_policy("GET", "/v1/events")),
     ) -> StreamingResponse:
         queue = await command_store.broker.subscribe()
+        app.state.sse_sessions_active = getattr(app.state, "sse_sessions_active", 0) + 1
+        _ = metrics_registry.safe_inc("seasonalweather_api_sse_sessions_total", labels={"result": "started"})
+        _ = metrics_registry.safe_set("seasonalweather_api_sse_sessions_active", float(app.state.sse_sessions_active))
 
         async def _stream() -> Any:
             try:
@@ -1338,6 +1462,11 @@ def create_app(
                     yield f"data: {payload}\n\n"
             finally:
                 await command_store.broker.unsubscribe(queue)
+                app.state.sse_sessions_active = max(0, getattr(app.state, "sse_sessions_active", 1) - 1)
+                _ = metrics_registry.safe_set(
+                    "seasonalweather_api_sse_sessions_active", float(app.state.sse_sessions_active)
+                )
+                _ = metrics_registry.safe_inc("seasonalweather_api_sse_sessions_total", labels={"result": "closed"})
 
         return StreamingResponse(_stream(), media_type="text/event-stream")
 

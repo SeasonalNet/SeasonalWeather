@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Protocol, cast, final
 
 from ..capabilities.service import CapabilitySchedulerService
-from ..observability.metrics import WorkerTelemetryMetricsPort
+from ..observability.metrics import MetricsRegistry, WorkerTelemetryMetricsPort
 from ..swwp.adapter import DurableSwwpPort
 from ..swwp.auth import ControllerVersionSupport, RegistrationPolicy
 from ..swwp.codec import decode, encode
@@ -71,6 +71,7 @@ class LiveWorkerSession:
         capabilities: CapabilitySchedulerService | None = None,
         diagnostics: WorkerDiagnosticPort | None = None,
         telemetry: WorkerTelemetryMetricsPort | None = None,
+        metrics: MetricsRegistry | None = None,
         version_support: ControllerVersionSupport | None = None,
         limits: ProtocolLimits = DEFAULT_LIMITS,
         heartbeat_interval_seconds: int = 15,
@@ -81,6 +82,7 @@ class LiveWorkerSession:
         clock: Callable[[], dt.datetime] = _utc_now,
     ) -> None:
         self.websocket: WorkerSocket = websocket
+        self._metrics = metrics
         self.clock: Callable[[], dt.datetime] = clock
         self.session: ControllerSession = ControllerSession(
             controller_epoch=controller_epoch,
@@ -151,6 +153,11 @@ class LiveWorkerSession:
                 raw = text.encode("utf-8")
             if not isinstance(raw, bytes):
                 raise ValueError("SWWP WebSocket message must contain bytes or text")
+            if self._metrics is not None:
+                _ = self._metrics.safe_inc("seasonalweather_swwp_messages_total", labels={"direction": "inbound"})
+                _ = self._metrics.safe_inc(
+                    "seasonalweather_swwp_bytes_total", len(raw), labels={"direction": "inbound"}
+                )
             try:
                 incoming = decode(raw)
             except Exception:
@@ -187,6 +194,9 @@ class LiveWorkerSession:
         data = encode(envelope)
         async with self._send_lock:
             await self.websocket.send_bytes(data)
+        if self._metrics is not None:
+            _ = self._metrics.safe_inc("seasonalweather_swwp_messages_total", labels={"direction": "outbound"})
+            _ = self._metrics.safe_inc("seasonalweather_swwp_bytes_total", len(data), labels={"direction": "outbound"})
 
 
 @final

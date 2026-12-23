@@ -150,6 +150,7 @@ class Orchestrator:
         supervisor: TaskSupervisor | None = None,
         capability_registry: CapabilityRegistry | None = None,
         lifecycle_records: LifecycleRecordWriter | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         global _APP_CFG
         _APP_CFG = cfg
@@ -158,6 +159,7 @@ class Orchestrator:
         self.lifecycle = lifecycle or Lifecycle(cfg.lifecycle)
         self.supervisor = supervisor or TaskSupervisor(self.lifecycle)
         self.lifecycle_records = lifecycle_records
+        self.metrics = metrics
         self.publication_fence = PublicationFence(self.lifecycle)
         self.reload_activities = ActivityRegistry()
         self.artifact_service: object | None = None
@@ -169,7 +171,7 @@ class Orchestrator:
         self.capability_registry = capability_registry or CapabilityRegistry(
             allowed_capabilities=declared_capability_names()
         )
-        self.api = NWSApi()
+        self.api = NWSApi(metrics=metrics)
         _sf_set_nws_api(self.api)
         self.telnet = LiquidsoapTelnet(
             host=cfg.network.liquidsoap.host,
@@ -331,7 +333,7 @@ class Orchestrator:
         self.alert_tracker = AlertTracker(_tracker_path, database=self.database)
 
         # Discord webhook logger (fire-and-forget; starts its drain task in run())
-        self.discord = DiscordLogger.from_config(cfg.logs.discord)
+        self.discord = DiscordLogger.from_config(cfg.logs.discord, metrics=metrics)
 
         # AudioOriginator owns TTS/WAV/SAME assembly. The orchestrator only
         # decides what alert/message should be aired.

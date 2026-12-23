@@ -23,6 +23,8 @@ from typing import Any
 
 import httpx2
 
+from .observability.metrics import MetricsRegistry
+
 log = logging.getLogger("seasonalweather.discord_log")
 
 # ---------------------------------------------------------------------------
@@ -250,7 +252,7 @@ def _icon_url(cdn_base: str, icon: str, hex_color: str) -> str | None:
 
 
 def _now_iso() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    return dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
 
 
 def _area_display(area: str) -> str:
@@ -359,6 +361,7 @@ class DiscordLogger:
         ops_detail_log: bool = False,
         source_health_log: bool = True,
         icon_cdn_url: str = "",
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self._alerts_url = alerts_url.strip()
         self._alerts_enabled = alerts_enabled and bool(self._alerts_url)
@@ -377,13 +380,14 @@ class DiscordLogger:
         self._ops_detail_log = ops_detail_log
         self._source_health_log = source_health_log
         self._icon_cdn = icon_cdn_url.strip()
+        self._metrics = metrics
 
         self._queue: asyncio.Queue[tuple[str, dict]] = asyncio.Queue()
         self._buckets: dict[str, _TokenBucket] = {}
         self._client: httpx2.AsyncClient | None = None
 
     @classmethod
-    def from_config(cls, cfg: Any) -> "DiscordLogger":
+    def from_config(cls, cfg: Any, *, metrics: MetricsRegistry | None = None) -> DiscordLogger:
         """Construct from a LogsDiscordConfig dataclass."""
         if not cfg.enabled:
             return cls()  # All URLs empty → nothing fires
@@ -404,6 +408,7 @@ class DiscordLogger:
             ops_detail_log=getattr(cfg, "ops_detail_log", False),
             source_health_log=getattr(cfg, "source_health_log", True),
             icon_cdn_url=cfg.icon_cdn_url,
+            metrics=metrics,
         )
 
     def _any_enabled(self) -> bool:
@@ -460,6 +465,21 @@ class DiscordLogger:
                 try:
                     client = await self._ensure_client()
                     r = await client.post(url, json=payload)
+                    if self._metrics is not None:
+                        _ = self._metrics.safe_inc(
+                            "seasonalweather_outbound_requests_total",
+                            labels={
+                                "client": "discord",
+                                "mode": "live",
+                                "operation": "webhook",
+                                "status": f"{r.status_code // 100}xx",
+                            },
+                        )
+                        _ = self._metrics.safe_inc(
+                            "seasonalweather_outbound_response_bytes_total",
+                            len(r.content),
+                            labels={"client": "discord", "mode": "live", "operation": "webhook"},
+                        )
                     if r.status_code == 429:
                         try:
                             retry_after = float(r.headers.get("Retry-After", "5"))

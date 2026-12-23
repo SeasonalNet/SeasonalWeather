@@ -523,12 +523,25 @@ async def _run_api_server_impl(
         transition_callback=marker_integration.transition,
     )
     supervisor = TaskSupervisor(lifecycle)
-    orch = Orchestrator(
-        cfg,
-        lifecycle=lifecycle,
-        supervisor=supervisor,
-        lifecycle_records=lifecycle_records,
-    )
+    try:
+        orch = Orchestrator(
+            cfg,
+            lifecycle=lifecycle,
+            supervisor=supervisor,
+            lifecycle_records=lifecycle_records,
+            metrics=metrics_registry,
+        )
+    except TypeError as exc:
+        # Preserve compatibility with narrow injected orchestrator doubles
+        # that predate the optional outbound metrics port.
+        if "unexpected keyword argument 'metrics'" not in str(exc):
+            raise
+        orch = Orchestrator(
+            cfg,
+            lifecycle=lifecycle,
+            supervisor=supervisor,
+            lifecycle_records=lifecycle_records,
+        )
     segment_service = None
     if all(hasattr(orch, name) for name in ("segment_registry", "_seg_store", "refresher", "conductor")):
         segment_service = SegmentApplicationService(
@@ -702,6 +715,7 @@ async def _run_api_server_impl(
                 capabilities=capability_swwp,
                 diagnostics=diagnostic_swwp,
                 telemetry=telemetry_swwp,
+                metrics=metrics_registry,
                 heartbeat_interval_seconds=swwp_cfg.heartbeat_interval_seconds,
                 heartbeat_timeout_seconds=swwp_cfg.heartbeat_timeout_seconds,
                 lease_seconds=swwp_cfg.lease_seconds,

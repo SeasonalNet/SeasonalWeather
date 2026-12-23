@@ -324,6 +324,7 @@ class SeasonalWeatherServiceRuntime:
                     ledger_max_age_days=o.cfg.cap.ledger_max_age_days,
                     database=o.database,
                     diagnostic_sink=getattr(o, "cap_diagnostic_sink", None),
+                    metrics=getattr(o, "metrics", None),
                 )
                 url = o.cfg.cap.url.strip()
                 if url:
@@ -367,6 +368,7 @@ class SeasonalWeatherServiceRuntime:
                     ledger_max_age_days=o.cfg.ipaws.ledger_max_age_days,
                     database=o.database,
                     diagnostic_sink=getattr(o, "cap_diagnostic_sink", None),
+                    metrics=getattr(o, "metrics", None),
                 )
                 supervisor.create_task(
                     ipaws_poller.run_forever(),

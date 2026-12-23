@@ -10,26 +10,26 @@ from __future__ import annotations
 #      MMMMMMMMMMM                                                Seasonal_Currency      MMMMMMMMMMM                                                            .88
 #                                                                                                                                                           d8888P.
 # =========================================================================================
-
 import asyncio
 import logging
-import os
 import random
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any
 
 import httpx2
 
-from .cap_ledger import CapLedger
 from ..database.core import SeasonalDatabase
 from ..diagnostics.bindings import FOUNDATION_CODES
+from ..observability.metrics import MetricsRegistry
 from ..same.locations import (
     normalize_same_allow_set,
     normalize_same_location,
     same_locations_intersect_service_area,
 )
+from .cap_ledger import CapLedger
 
 log = logging.getLogger("seasonalweather.cap")
 
@@ -243,6 +243,7 @@ class NwsCapPoller:
         ledger_max_age_days: int = 14,
         database: SeasonalDatabase | None = None,
         diagnostic_sink: object | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self.out_queue = out_queue
         self.poll_seconds = max(15, int(poll_seconds))
@@ -277,6 +278,7 @@ class NwsCapPoller:
             database=database,
         )
         self._diagnostic_sink = diagnostic_sink
+        self._metrics = metrics
 
         self._client = httpx2.AsyncClient(
             timeout=httpx2.Timeout(15.0, connect=10.0),
@@ -292,6 +294,27 @@ class NwsCapPoller:
             await self._client.aclose()
         except Exception:
             pass
+
+    def _record_outbound(self, response: Any) -> None:
+        if self._metrics is None:
+            return
+        status_code = int(getattr(response, "status_code", 0) or 0)
+        content = getattr(response, "content", b"")
+        _ = self._metrics.safe_inc(
+            "seasonalweather_outbound_requests_total",
+            labels={
+                "client": "cap_nws",
+                "mode": "live",
+                "operation": "alerts",
+                "status": f"{status_code // 100}xx" if status_code else "transport_error",
+            },
+        )
+        if content:
+            _ = self._metrics.safe_inc(
+                "seasonalweather_outbound_response_bytes_total",
+                len(content),
+                labels={"client": "cap_nws", "mode": "live", "operation": "alerts"},
+            )
 
     def _diagnose(self, code: str, message: str, exception: BaseException | None = None) -> None:
         sink = self._diagnostic_sink
@@ -326,6 +349,7 @@ class NwsCapPoller:
             try:
                 if not self._use_params:
                     r = await self._client.get(self.url)
+                    self._record_outbound(r)
                     if r.status_code in (429, 500, 502, 503, 504):
                         raise httpx2.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
                     r.raise_for_status()
@@ -339,6 +363,7 @@ class NwsCapPoller:
 
                 for params in self._request_params_list:
                     r = await self._client.get(self.url, params=params)
+                    self._record_outbound(r)
                     if r.status_code in (429, 500, 502, 503, 504):
                         raise httpx2.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
                     r.raise_for_status()
@@ -365,6 +390,11 @@ class NwsCapPoller:
 
                 return {"features": merged_features}
             except Exception as e:
+                if self._metrics is not None:
+                    _ = self._metrics.safe_inc(
+                        "seasonalweather_outbound_retries_total",
+                        labels={"client": "cap_nws", "operation": "alerts", "reason": "failure"},
+                    )
                 if tries >= 5:
                     raise
                 sleep_s = min(20.0, backoff) + random.random() * 0.25
