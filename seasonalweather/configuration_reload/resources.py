@@ -18,8 +18,8 @@ from seasonalweather.same.targeting import SameTargetResolver
 from seasonalweather.tts.remote_client import RemoteSynthesisClient
 
 from .models import ReloadDiff, ReloadDisposition
-from .safe_point import ActivityRegistry
 from .safe_point import TTS as RELOAD_TTS_ACTIVITY
+from .safe_point import ActivityRegistry
 
 
 class PreparedResources(Protocol):
@@ -415,6 +415,7 @@ class OrchestratorResourcePreparer:
                         / "controller-inputs"
                     ),
                     configuration_generation=target_generation,
+                    metrics=getattr(self.orch, "metrics", None),
                 )
                 if isinstance(active_synthesizer, WorkerSynthesisClient):
                     replacement_synthesizer._job_service = active_synthesizer._job_service
@@ -437,6 +438,7 @@ class OrchestratorResourcePreparer:
                     configuration=configuration,
                     admission_check=lambda: self.orch.lifecycle.require(WorkClass.TTS),
                     activity_context=lambda: self.activities.activity(RELOAD_TTS_ACTIVITY),
+                    metrics=getattr(self.orch, "metrics", None),
                 )
             replacement_synthesizer.configuration_generation = target_generation
         plan = OrchestratorPreparedResources(

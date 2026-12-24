@@ -12,14 +12,15 @@ Cycle order is operational-priority driven, not arrival-order driven:
 warnings/emergencies before watches, watches before advisories, advisories
 before statements, then low-priority service/PNS statements.
 """
+
 from __future__ import annotations
 
 import datetime as dt
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Callable, Optional
 
 from ..database.alerts import AlertStateRepository
 from ..database.core import SeasonalDatabase
@@ -31,16 +32,17 @@ log = logging.getLogger("seasonalweather.active_alerts")
 def _parse_iso_dt(value: str | None) -> dt.datetime:
     s = (value or "").strip()
     if not s:
-        return dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+        return dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
     if s.endswith("Z"):
         s = s[:-1] + "+00:00"
     try:
         out = dt.datetime.fromisoformat(s)
         if out.tzinfo is None:
-            out = out.replace(tzinfo=dt.timezone.utc)
-        return out.astimezone(dt.timezone.utc)
+            out = out.replace(tzinfo=dt.UTC)
+        return out.astimezone(dt.UTC)
     except Exception:
-        return dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+        return dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
+
 
 # VTEC track-id parser: OFFICE.PHEN.SIG.ETN
 _VTEC_TRACK_RE = re.compile(
@@ -69,18 +71,46 @@ _SOURCE_RANK: dict[str, int] = {
     "PNS_CYCLE": 8,
 }
 
-_CRITICAL_CODES: frozenset[str] = frozenset({
-    "EAN", "EVI", "CEM", "LAE", "CDW", "NUW", "RHW", "LEW",
-    "TOE", "TOR", "FFW", "SVR", "SMW", "EWW",
-})
+_CRITICAL_CODES: frozenset[str] = frozenset(
+    {
+        "EAN",
+        "EVI",
+        "CEM",
+        "LAE",
+        "CDW",
+        "NUW",
+        "RHW",
+        "LEW",
+        "TOE",
+        "TOR",
+        "FFW",
+        "SVR",
+        "SMW",
+        "EWW",
+    }
+)
 _WATCH_CODES: frozenset[str] = frozenset({"TOA", "SVA", "FFA", "HUA", "WSA", "TRA"})
-_ADVISORY_CODES: frozenset[str] = frozenset({
-    "ADR", "CAE", "CFW", "CFA", "EWW", "FAW", "FLW", "FLS", "HLS",
-    "SPS", "SVS", "MWS", "NPW", "WSW",
-})
+_ADVISORY_CODES: frozenset[str] = frozenset(
+    {
+        "ADR",
+        "CAE",
+        "CFW",
+        "CFA",
+        "EWW",
+        "FAW",
+        "FLW",
+        "FLS",
+        "HLS",
+        "SPS",
+        "SVS",
+        "MWS",
+        "NPW",
+        "WSW",
+    }
+)
 
 
-def _vtec_significance_rank(alert: "ActiveAlert") -> int | None:
+def _vtec_significance_rank(alert: ActiveAlert) -> int | None:
     """Return a severity bucket from VTEC significance when present."""
     best: int | None = None
     for tid in alert.vtec_track_ids():
@@ -102,7 +132,7 @@ def _vtec_significance_rank(alert: "ActiveAlert") -> int | None:
     return best
 
 
-def alert_priority_sort_key(alert: "ActiveAlert") -> tuple[int, int, dt.datetime, str]:
+def alert_priority_sort_key(alert: ActiveAlert) -> tuple[int, int, dt.datetime, str]:
     """
     Sort key for on-air active-alert rotation.
 
@@ -144,21 +174,21 @@ class ActiveAlert:
     Prefer VTEC-derived: "CAP:KLWX.TO.A.0045" or "NWWS:KLWX.TO.A.0045".
     Falls back to CAP alert urn or sha1.
     """
-    source: str           # "CAP" | "NWWS" | "ERN" | "PNS_CYCLE"
-    event: str            # "Tornado Watch", "Severe Thunderstorm Warning", ...
-    code: str             # SAME code: "TOA", "SVR", "TOR", ...
+    source: str  # "CAP" | "NWWS" | "ERN" | "PNS_CYCLE"
+    event: str  # "Tornado Watch", "Severe Thunderstorm Warning", ...
+    code: str  # SAME code: "TOA", "SVR", "TOR", ...
 
     # ---- VTEC ----
-    vtec: list[str]       # raw VTEC strings  (may be empty for ERN/PNS)
+    vtec: list[str]  # raw VTEC strings  (may be empty for ERN/PNS)
 
     # ---- Content ----
     headline: str
-    script_text: str      # TTS script that was (or will be) broadcast
-    audio_path: Optional[str]   # rendered WAV path on disk (may be stale after restart)
+    script_text: str  # TTS script that was (or will be) broadcast
+    audio_path: str | None  # rendered WAV path on disk (may be stale after restart)
 
     # ---- Timing ----
-    expires: str          # ISO-8601 UTC  (e.g. "2026-03-12T00:00:00+00:00")
-    issued: str           # ISO-8601 issued time
+    expires: str  # ISO-8601 UTC  (e.g. "2026-03-12T00:00:00+00:00")
+    issued: str  # ISO-8601 issued time
 
     # ---- Targeting ----
     same_locs: list[str]  # in-area FIPS codes used at time of origination
@@ -171,12 +201,12 @@ class ActiveAlert:
     """
 
     # ---- Watch metadata ----
-    watch_number: Optional[int] = None
+    watch_number: int | None = None
     """ETN (watch number) from VTEC, populated for TOA/SVA events."""
 
     # ---- Bookkeeping ----
-    first_aired: Optional[str] = None
-    last_aired: Optional[str] = None
+    first_aired: str | None = None
+    last_aired: str | None = None
     airing_count: int = 0
 
     # ------------------------------------------------------------------
@@ -186,16 +216,16 @@ class ActiveAlert:
     def expires_dt(self) -> dt.datetime:
         s = (self.expires or "").strip()
         if not s:
-            return dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+            return dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
         if s.endswith("Z"):
             s = s[:-1] + "+00:00"
         try:
             return dt.datetime.fromisoformat(s)
         except Exception:
-            return dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+            return dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 
-    def is_expired(self, now: Optional[dt.datetime] = None) -> bool:
-        now = now or dt.datetime.now(dt.timezone.utc)
+    def is_expired(self, now: dt.datetime | None = None) -> bool:
+        now = now or dt.datetime.now(dt.UTC)
         try:
             return now >= self.expires_dt()
         except Exception:
@@ -212,7 +242,7 @@ class ActiveAlert:
     def vtec_track_ids(self) -> list[str]:
         """Return all track IDs present in this alert's VTEC list."""
         out: list[str] = []
-        for v in (self.vtec or []):
+        for v in self.vtec or []:
             t = _vtec_track_id(v)
             if t:
                 out.append(t)
@@ -285,7 +315,9 @@ class AlertTracker:
                 removed += 1
                 log.info(
                     "AlertTracker: removed shadowed ERN relay id=%s code=%s authoritative=%s",
-                    aid, code, alert.id,
+                    aid,
+                    code,
+                    alert.id,
                 )
         return removed
 
@@ -308,13 +340,21 @@ class AlertTracker:
             if code_u and (existing.code or "").strip().upper() != code_u:
                 continue
             existing_locs = self._loc_set(existing.same_locs)
-            if wanted_locs and existing_locs and not existing_locs.issubset(wanted_locs) and not wanted_locs.issubset(existing_locs):
+            if (
+                wanted_locs
+                and existing_locs
+                and not existing_locs.issubset(wanted_locs)
+                and not wanted_locs.issubset(existing_locs)
+            ):
                 continue
             self._alerts.pop(aid, None)
             removed += 1
             log.info(
                 "AlertTracker: removed source=%s id=%s code=%s reason=%s",
-                source_u, aid, existing.code, reason,
+                source_u,
+                aid,
+                existing.code,
+                reason,
             )
         if removed:
             self._persist()
@@ -354,7 +394,7 @@ class AlertTracker:
         a = self._alerts.get(alert_id)
         if not a:
             return
-        now_iso = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+        now_iso = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
         if a.first_aired is None:
             a.first_aired = now_iso
         a.last_aired = now_iso
@@ -379,18 +419,18 @@ class AlertTracker:
     #  Queries                                                             #
     # ------------------------------------------------------------------ #
 
-    def get_active(self, now: Optional[dt.datetime] = None) -> list[ActiveAlert]:
+    def get_active(self, now: dt.datetime | None = None) -> list[ActiveAlert]:
         """Return non-expired alerts sorted by operational priority."""
-        now = now or dt.datetime.now(dt.timezone.utc)
+        now = now or dt.datetime.now(dt.UTC)
         active = [a for a in self._alerts.values() if not a.is_expired(now)]
         active.sort(key=alert_priority_sort_key)
         return active
 
-    def get_cycle_alerts(self, now: Optional[dt.datetime] = None) -> list[ActiveAlert]:
+    def get_cycle_alerts(self, now: dt.datetime | None = None) -> list[ActiveAlert]:
         """All active alerts (for cycle segment injection)."""
         return self.get_active(now)
 
-    def has_active(self, now: Optional[dt.datetime] = None) -> bool:
+    def has_active(self, now: dt.datetime | None = None) -> bool:
         return bool(self.get_active(now))
 
     def is_known(self, alert_id: str) -> bool:
@@ -407,8 +447,8 @@ class AlertTracker:
     #  Housekeeping                                                        #
     # ------------------------------------------------------------------ #
 
-    def purge_expired(self, now: Optional[dt.datetime] = None) -> int:
-        now = now or dt.datetime.now(dt.timezone.utc)
+    def purge_expired(self, now: dt.datetime | None = None) -> int:
+        now = now or dt.datetime.now(dt.UTC)
         dead = [aid for aid, a in self._alerts.items() if a.is_expired(now)]
         for aid in dead:
             self._alerts.pop(aid)
@@ -433,7 +473,10 @@ class AlertTracker:
                     removed += 1
                     log.info(
                         "AlertTracker: removed id=%s event=%s track=%s reason=%s",
-                        aid, a.event, tid, reason,
+                        aid,
+                        a.event,
+                        tid,
+                        reason,
                     )
                     break
         if removed:
@@ -454,7 +497,7 @@ class AlertTracker:
         try:
             rows = self._repo.load_active_alerts()
             for raw in rows:
-                self._alerts[str(raw["id"])] = ActiveAlert(**raw)  # type: ignore[arg-type]
+                self._alerts[str(raw["id"])] = ActiveAlert(**raw)
             if self._alerts:
                 log.info("AlertTracker: loaded %d entries from SQLite", len(self._alerts))
             return len(self._alerts)
@@ -470,7 +513,7 @@ class AlertTracker:
                 self._warned_no_repo = True
             return
         try:
-            now_iso = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+            now_iso = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
             payload = []
             for alert in self._alerts.values():
                 raw = asdict(alert)

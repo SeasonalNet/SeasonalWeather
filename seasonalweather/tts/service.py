@@ -13,7 +13,7 @@ import struct
 import tempfile
 import time
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +24,7 @@ from ..artifacts.hashing import ContentIdentity
 from ..artifacts.media import WavPolicy, inspect_wav
 from ..artifacts.models import MediaMetadata
 from ..diagnostics.bindings import FOUNDATION_CODES
+from ..observability.metrics import MetricsRegistry
 from .adapters.base import ProviderAdapter
 from .adapters.models import ProviderAudio
 from .cancellation import deadline_expired, explicit_cancellation
@@ -148,6 +149,8 @@ class SynthesisService:
         lkg_resolver: LkgResolver | None = None,
         provider_adapters: dict[BackendId, ProviderAdapter] | None = None,
         diagnostic_sink: object | None = None,
+        metrics: MetricsRegistry | None = None,
+        metrics_context: Mapping[str, str] | None = None,
     ) -> None:
         self._admission_check = admission_check
         self._activity_context = activity_context
@@ -160,6 +163,11 @@ class SynthesisService:
         self._voicetext_counters: dict[int | None, object] = {}
         self._provider_adapters = dict(provider_adapters or {})
         self._diagnostic_sink = diagnostic_sink
+        self._tts_metrics = None
+        if metrics is not None:
+            from ..observability.tts_metrics import TtsMetricsCollector
+
+            self._tts_metrics = TtsMetricsCollector(metrics, context=metrics_context)
 
     def availability(self, request: SynthesisRequest) -> tuple[bool, str]:
         if request.backend is not BackendId.LOCAL:
@@ -245,30 +253,70 @@ class SynthesisService:
     ) -> SynthesisResult:
         started = time.monotonic()
         cancellation = cancellation or Event()
-        if self._admission_check is not None:
-            self._admission_check()
-        # Let the operation-owned deadline path produce TIMED_OUT rather than
-        # converting an already-expired request into a generic input error.
-        static_admission = validate_synthesis_request(request)
-        if static_admission is not None and static_admission.reason_code != "invalid_deadline":
-            return self._failed(request, SynthesisFailure.INVALID_INPUT, started)
+        self._observe_tts_request(request)
+        result: SynthesisResult | None = None
         reservation_box: list[object] = [capacity_reservation, False]
         try:
-            initial_failure = self._reserve_initial_capacity(request, cancellation, reservation_box, started)
-            if initial_failure is not None:
-                return initial_failure
-            return self._run_with_activity(
-                request,
-                output_path,
-                cancellation,
-                last_known_good,
-                started,
-                finalize,
-                reservation_box,
-            )
+            if self._admission_check is not None:
+                self._admission_check()
+            # Let the operation-owned deadline path produce TIMED_OUT rather than
+            # converting an already-expired request into a generic input error.
+            static_admission = validate_synthesis_request(request)
+            if static_admission is not None and static_admission.reason_code != "invalid_deadline":
+                self._observe_tts_validation(request, "request")
+                result = self._failed(request, SynthesisFailure.INVALID_INPUT, started)
+            else:
+                reserve_started = time.monotonic()
+                initial_failure = self._reserve_initial_capacity(request, cancellation, reservation_box, started)
+                if self._capacity_wait_is_measurable(request, capacity_reservation):
+                    self._observe_tts_admission_wait(request, time.monotonic() - reserve_started)
+                if initial_failure is not None:
+                    result = initial_failure
+                else:
+                    result = self._run_with_activity(
+                        request,
+                        output_path,
+                        cancellation,
+                        last_known_good,
+                        started,
+                        finalize,
+                        reservation_box,
+                    )
+            return result
         finally:
-            if reservation_box[1] and reservation_box[0] is not None:
-                self._release_capacity(reservation_box[0])
+            try:
+                if reservation_box[1] and reservation_box[0] is not None:
+                    self._release_capacity(reservation_box[0])
+            finally:
+                self._observe_tts_result(request, result, latency_seconds=max(0.0, time.monotonic() - started))
+
+    def _observe_tts_request(self, request: SynthesisRequest) -> None:
+        if self._tts_metrics is not None:
+            _ = self._tts_metrics.observe_request(request)
+
+    def _observe_tts_admission_wait(self, request: SynthesisRequest, seconds: float) -> None:
+        if self._tts_metrics is not None:
+            self._tts_metrics.observe_admission_wait(request, seconds)
+
+    def _observe_tts_validation(self, request: SynthesisRequest, stage: str) -> None:
+        if self._tts_metrics is not None:
+            self._tts_metrics.observe_validation_failure(request, stage)
+
+    def _capacity_wait_is_measurable(self, request: SynthesisRequest, capacity_reservation: object | None) -> bool:
+        return (
+            request.backend is BackendId.LOCAL
+            and capacity_reservation is None
+            and getattr(self._capability_check, "reserve", None) is not None
+        )
+
+    def _observe_tts_result(
+        self, request: SynthesisRequest, result: SynthesisResult | None, *, latency_seconds: float
+    ) -> None:
+        if self._tts_metrics is not None:
+            if result is not None:
+                self._tts_metrics.observe_result(request, result, latency_seconds=latency_seconds)
+            else:
+                self._tts_metrics.observe_exception(request, latency_seconds=latency_seconds)
 
     def _reserve_initial_capacity(
         self, request: SynthesisRequest, cancellation: Event, reservation_box: list[object], started: float
@@ -487,8 +535,17 @@ class SynthesisService:
                     prepared_text=prepared_text,
                 )
                 return self._success(request, evidence, BackendId.LOCAL, primary_engine, started)
-            evidence = self._run_remote(request, prepared_text, output_path, deadline, cancellation)
-            return self._success(request, evidence, request.backend, request.backend.value, started)
+            evidence, provider_response_bytes = self._run_remote(
+                request, prepared_text, output_path, deadline, cancellation
+            )
+            return self._success(
+                request,
+                evidence,
+                request.backend,
+                request.backend.value,
+                started,
+                provider_response_bytes=provider_response_bytes,
+            )
         except ProcessFailure as primary_error:
             return self._handle_failure(
                 request,
@@ -581,6 +638,7 @@ class SynthesisService:
         backend: BackendId,
         engine: str | None,
         started: float,
+        provider_response_bytes: int | None = None,
     ) -> SynthesisResult:
         return SynthesisResult(
             disposition=SynthesisDisposition.SUCCEEDED,
@@ -591,6 +649,7 @@ class SynthesisService:
             content_identity=request.content_identity or "unknown_identity",
             preprocessing_version=PREPROCESSING_VERSION,
             artifact=evidence,
+            provider_response_bytes=provider_response_bytes,
             source_identity=request.source_identity,
             event_identity=request.event_identity,
             segment_identity=request.segment_identity,
@@ -794,20 +853,28 @@ class SynthesisService:
         with tempfile.TemporaryDirectory(prefix=".tts-", dir=str(output_path.parent)) as raw_root:
             raw_dir = Path(raw_root)
             result = self._invoke_local_handler(request, text, engine, raw_dir, deadline, cancellation)
-            normalized, media = self._normalize_local_audio(
-                result.output_path, request, raw_dir, deadline, cancellation
-            )
-            return self._accept_local_audio(
-                request,
-                engine,
-                output_path,
-                normalized,
-                media,
-                raw_dir,
-                deadline,
-                cancellation,
-                capacity_reservation,
-            )
+            try:
+                normalized, media = self._normalize_local_audio(
+                    result.output_path, request, raw_dir, deadline, cancellation
+                )
+            except ProcessFailure:
+                self._observe_tts_validation(request, "audio")
+                raise
+            try:
+                return self._accept_local_audio(
+                    request,
+                    engine,
+                    output_path,
+                    normalized,
+                    media,
+                    raw_dir,
+                    deadline,
+                    cancellation,
+                    capacity_reservation,
+                )
+            except ProcessFailure:
+                self._observe_tts_validation(request, "output")
+                raise
 
     def _call_local(
         self,
@@ -855,7 +922,7 @@ class SynthesisService:
         output_path: Path,
         deadline: float,
         cancellation: Event,
-    ) -> ArtifactEvidence:
+    ) -> tuple[ArtifactEvidence, int | None]:
         self._fence(request, deadline, cancellation, "remote synthesis admission")
         if self._current_generation is not None and not self._current_generation(request.configuration_generation):
             raise ProcessFailure("stale_result", "configuration generation changed before remote synthesis")
@@ -875,9 +942,19 @@ class SynthesisService:
                 deadline=deadline,
                 cancellation=cancellation,
             )
-            self._validate_remote_audio(request, remote)
-            normalized, media = self._normalize_local_audio(Path(remote.path), request, raw_dir, deadline, cancellation)
-            return self._accept_local_audio(
+            try:
+                self._validate_remote_audio(request, remote)
+            except ProcessFailure:
+                self._observe_tts_validation(request, "response")
+                raise
+            try:
+                normalized, media = self._normalize_local_audio(
+                    Path(remote.path), request, raw_dir, deadline, cancellation
+                )
+            except ProcessFailure:
+                self._observe_tts_validation(request, "audio")
+                raise
+            evidence = self._accept_local_audio(
                 request,
                 request.backend.value,
                 output_path,
@@ -888,6 +965,7 @@ class SynthesisService:
                 cancellation,
                 None,
             )
+            return evidence, remote.response_bytes
 
     @staticmethod
     def _validate_remote_audio(request: SynthesisRequest, remote: ProviderAudio) -> None:

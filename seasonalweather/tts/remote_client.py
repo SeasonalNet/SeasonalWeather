@@ -9,6 +9,7 @@ from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
+from ..observability.metrics import MetricsRegistry
 from .tts import TTS
 
 
@@ -26,11 +27,13 @@ class RemoteSynthesisClient:
         configuration: Any,
         admission_check: Callable[[], None] | None = None,
         activity_context: Callable[[], AbstractContextManager[None]] | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self.configuration = configuration
         self.configuration_generation = 0
         self._admission_check = admission_check
         self._activity_context = activity_context
+        self._metrics = metrics
         self._tts = self._build_tts(configuration)
 
     def _build_tts(self, configuration: Any) -> TTS:
@@ -55,6 +58,7 @@ class RemoteSynthesisClient:
             current_generation=lambda expected: expected is None or expected == self.configuration_generation,
             admission_check=self._admission_check,
             activity_context=self._activity_context,
+            metrics=self._metrics,
             seasonal_ttsd_config=configuration.tts.seasonal_ttsd,
             openai_compatible_config=configuration.tts.openai_compatible,
             tts_data_base=configuration.paths.operational_state_dir,

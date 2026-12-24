@@ -14,10 +14,14 @@ import os
 import shutil
 import tempfile
 import uuid
+import wave
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Protocol
 
+from ..observability.metrics import MetricsRegistry
+from ..observability.tts_metrics import TtsMetricsCollector
 from .policies import JobType
 
 
@@ -167,7 +171,14 @@ class WorkerInputStore:
 class WorkerSynthesisClient:
     """Admit TTS work and return only controller-accepted worker artifacts."""
 
-    def __init__(self, *, configuration: Any, input_root: Path, configuration_generation: int = 0) -> None:
+    def __init__(
+        self,
+        *,
+        configuration: Any,
+        input_root: Path,
+        configuration_generation: int = 0,
+        metrics: MetricsRegistry | None = None,
+    ) -> None:
         self.configuration = configuration
         self.configuration_generation = int(configuration_generation)
         self.input_store = WorkerInputStore(input_root)
@@ -175,6 +186,7 @@ class WorkerSynthesisClient:
         self._repository: Any | None = None
         self._active_root: Path | None = None
         self._bound = False
+        self._tts_metrics = TtsMetricsCollector(metrics) if metrics is not None else None
 
     def bind(
         self,
@@ -219,34 +231,110 @@ class WorkerSynthesisClient:
         if purpose == "administrative":
             purpose = "routine"
         configuration = WorkerSynthesisConfiguration.from_configuration(self.configuration)
-        if markup_mode not in {"plain", "ssml", "engine"}:
-            raise ValueError("unsupported synthesis markup mode")
-        content_ref, profile_ref = self.input_store.put(text=text, configuration=configuration, markup_mode=markup_mode)
-        generation = self.configuration_generation
         now = dt.datetime.now(dt.UTC)
         deadline = deadline_at or (now + dt.timedelta(seconds=180 if purpose == "routine" else 90))
-        job_type, payload, dedupe_key = self._job_request(
+        telemetry_request = self._telemetry_request(
+            text=text,
             purpose=purpose,
-            content_ref=content_ref,
-            profile_ref=profile_ref,
-            generation=generation,
-            source_identity=source_identity,
-            event_identity=event_identity,
-            content_identity=content_identity,
-        )
-        admission = await asyncio.to_thread(
-            self._job_service.admit,
-            job_type=job_type,
-            payload=payload,
             deadline_at=deadline,
-            dedupe_key=dedupe_key,
-            config_generation=generation,
+            content_identity=content_identity,
+            configuration=configuration,
         )
-        await self._wait_for_result(
-            job_id=admission.job.job_id,
-            output_path=output_path,
-            deadline=deadline,
-            cancellation=cancellation,
+        self._observe_worker_request(telemetry_request)
+        started = asyncio.get_running_loop().time()
+        try:
+            if markup_mode not in {"plain", "ssml", "engine"}:
+                raise ValueError("unsupported synthesis markup mode")
+            content_ref, profile_ref = self.input_store.put(
+                text=text, configuration=configuration, markup_mode=markup_mode
+            )
+            generation = self.configuration_generation
+            job_type, payload, dedupe_key = self._job_request(
+                purpose=purpose,
+                content_ref=content_ref,
+                profile_ref=profile_ref,
+                generation=generation,
+                source_identity=source_identity,
+                event_identity=event_identity,
+                content_identity=content_identity,
+            )
+            admission = await asyncio.to_thread(
+                self._job_service.admit,
+                job_type=job_type,
+                payload=payload,
+                deadline_at=deadline,
+                dedupe_key=dedupe_key,
+                config_generation=generation,
+            )
+            await self._wait_for_result(
+                job_id=admission.job.job_id,
+                output_path=output_path,
+                deadline=deadline,
+                cancellation=cancellation,
+            )
+        except BaseException:
+            self._observe_worker_exception(
+                telemetry_request,
+                latency_seconds=max(0.0, asyncio.get_running_loop().time() - started),
+            )
+            raise
+        self._observe_worker_result(
+            telemetry_request,
+            output_path,
+            latency_seconds=max(0.0, asyncio.get_running_loop().time() - started),
+        )
+
+    def _observe_worker_request(self, request: Any) -> None:
+        if self._tts_metrics is not None:
+            _ = self._tts_metrics.observe_request(request)
+
+    def _observe_worker_exception(self, request: Any, *, latency_seconds: float) -> None:
+        if self._tts_metrics is not None:
+            self._tts_metrics.observe_exception(request, latency_seconds=latency_seconds)
+
+    def _observe_worker_result(self, request: Any, output_path: Path, *, latency_seconds: float) -> None:
+        if self._tts_metrics is not None:
+            self._tts_metrics.observe_result(
+                request,
+                self._telemetry_result(output_path),
+                latency_seconds=latency_seconds,
+            )
+
+    @staticmethod
+    def _telemetry_request(
+        *,
+        text: str,
+        purpose: str,
+        deadline_at: dt.datetime,
+        content_identity: str | None,
+        configuration: WorkerSynthesisConfiguration,
+    ) -> Any:
+        del text
+        return SimpleNamespace(
+            backend=SimpleNamespace(value="local"),
+            purpose=SimpleNamespace(value=purpose),
+            deadline_at=deadline_at,
+            content_identity=content_identity,
+            local=SimpleNamespace(engine=configuration.engine, voice=configuration.voice),
+            backend_profile_identity=None,
+        )
+
+    @staticmethod
+    def _telemetry_result(output_path: Path) -> Any:
+        size = output_path.stat().st_size
+        duration = 0.0
+        try:
+            with wave.open(str(output_path), "rb") as handle:
+                frame_rate = handle.getframerate()
+                duration = handle.getnframes() / frame_rate if frame_rate else 0.0
+        except (OSError, wave.Error):
+            pass
+        return SimpleNamespace(
+            disposition=SimpleNamespace(value="succeeded"),
+            engine=None,
+            artifact=SimpleNamespace(size_bytes=size, duration_seconds=duration),
+            failure=None,
+            fallback=None,
         )
 
     @staticmethod

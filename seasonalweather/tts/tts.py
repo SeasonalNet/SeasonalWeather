@@ -16,6 +16,7 @@ from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Any, cast
 
+from ..observability.metrics import MetricsRegistry
 from .models import FinalizationCallbackError
 from .preprocess import clean_for_tts, normalize_nws_dual_time_zones, normalize_nws_spoken_times, verbalize_url
 
@@ -84,6 +85,7 @@ class TTS:
     openai_compatible_config: object | None = None
     tts_data_base: str | None = None
     diagnostic_sink: object | None = None
+    metrics: MetricsRegistry | None = None
     generated_max_duration_seconds: float = 900.0
     _synthesis_service: SynthesisService | None = field(default=None, init=False, repr=False)
 
@@ -258,8 +260,36 @@ class TTS:
                 lkg_resolver=self.lkg_resolver,  # controller-owned P1-10 evidence port
                 provider_adapters=providers,
                 diagnostic_sink=self.diagnostic_sink,
+                metrics=self.metrics,
+                metrics_context=self._metrics_context(),
             )
         return self._synthesis_service
+
+    def _metrics_context(self) -> dict[str, str]:
+        backend = self._selected_backend()
+        if backend.value == "local":
+            return {
+                "engine": self._selected_local_engine(),
+                "voice": self.voice,
+                "model": "default",
+                "profile": "default",
+            }
+        config = self.seasonal_ttsd_config if backend.value == "seasonal_ttsd" else self.openai_compatible_config
+        if config is None:
+            return {"model": "default", "profile": "default"}
+        if backend.value == "seasonal_ttsd":
+            return {
+                "engine": "seasonal_ttsd",
+                "voice": str(getattr(config, "voice", "default")),
+                "model": "seasonal_ttsd",
+                "profile": str(getattr(config, "profile", "default")),
+            }
+        return {
+            "engine": "openai_compatible",
+            "voice": str(getattr(config, "voice", "default")),
+            "model": str(getattr(config, "model", "default")),
+            "profile": str(getattr(config, "response_format", "default")),
+        }
 
     def _provider_adapters(
         self,
@@ -278,7 +308,9 @@ class TTS:
         for provider, config, adapter_type, config_type in definitions:
             if config is None or (selected is not provider and self.fallback_backend != provider.value):
                 continue
-            providers[provider] = cast(Any, adapter_type)(cast(Any, config_type)(**_config_values(config)))
+            providers[provider] = cast(Any, adapter_type)(
+                cast(Any, config_type)(**_config_values(config)), metrics=self.metrics
+            )
         return providers
 
     def _selected_local_engine(self) -> str:

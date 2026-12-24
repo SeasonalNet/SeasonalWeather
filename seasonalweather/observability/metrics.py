@@ -704,4 +704,88 @@ def create_default_metrics() -> MetricsRegistry:
         labels=("kind", "result"),
         max_series=8,
     )
+    registry.register_counter(
+        "seasonalweather_tts_requests_total",
+        "TTS synthesis requests by bounded backend, purpose, deadline class, engine, voice, model, and profile.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile"),
+        max_series=256,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_results_total",
+        "TTS synthesis outcomes by bounded request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile", "disposition"),
+        max_series=512,
+    )
+    registry.register_histogram(
+        "seasonalweather_tts_synthesis_duration_seconds",
+        "TTS synthesis latency by bounded request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile"),
+        max_series=256,
+    )
+    registry.register_histogram(
+        "seasonalweather_tts_audio_duration_seconds",
+        "Generated audio duration by bounded request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile"),
+        max_series=256,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_response_bytes_total",
+        "Provider response bytes by bounded request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile"),
+        max_series=256,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_generated_bytes_total",
+        "Finalized generated audio bytes by bounded request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile"),
+        max_series=256,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_errors_total",
+        "TTS failures by bounded error class and request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile", "error_class"),
+        max_series=512,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_duplicate_total",
+        "Repeated synthesis content identities without retaining raw text.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile"),
+        max_series=256,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_lkg_reuse_total",
+        "Last-known-good TTS artifacts reused by bounded request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile"),
+        max_series=256,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_fallback_total",
+        "TTS fallback outcomes by bounded reason and request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "reason", "result"),
+        max_series=512,
+    )
+    registry.register_histogram(
+        "seasonalweather_tts_admission_wait_seconds",
+        "TTS capacity admission wait by bounded request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile"),
+        max_series=256,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_auth_refresh_total",
+        "Remote TTS authentication exchanges by bounded backend, result, and reason.",
+        labels=("backend", "result", "reason"),
+        max_series=16,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_transport_retries_total",
+        "Remote TTS transport retries by bounded backend and reason.",
+        labels=("backend", "reason"),
+        max_series=16,
+    )
+    registry.register_counter(
+        "seasonalweather_tts_validation_failures_total",
+        "TTS validation failures by bounded stage and request dimensions.",
+        labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile", "stage"),
+        max_series=512,
+    )
     return registry

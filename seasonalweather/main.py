@@ -212,12 +212,14 @@ class Orchestrator:
             self.synthesizer: SynthesisClient = WorkerSynthesisClient(
                 configuration=cfg,
                 input_root=Path(cfg.paths.artifact_dir) / "worker-artifacts" / "staging" / "controller-inputs",
+                metrics=self.metrics,
             )
         else:
             self.synthesizer = RemoteSynthesisClient(
                 configuration=cfg,
                 admission_check=lambda: self.lifecycle.require(WorkClass.TTS),
                 activity_context=lambda: self.reload_activities.activity(RELOAD_TTS_ACTIVITY),
+                metrics=self.metrics,
             )
         # Compatibility name for extracted components; this object is a
         # synthesis port, never a controller-local engine or handler.

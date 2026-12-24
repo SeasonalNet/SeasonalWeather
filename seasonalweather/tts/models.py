@@ -360,6 +360,7 @@ class SynthesisResult(TtsModel):
     content_identity: str
     preprocessing_version: str = Field(min_length=3, max_length=32)
     artifact: ArtifactEvidence | None = None
+    provider_response_bytes: int | None = Field(default=None, ge=0, le=1_073_741_824)
     failure: SynthesisFailure | None = None
     fallback: FallbackMetadata | None = None
     last_known_good_reused: bool = False

@@ -46,6 +46,7 @@ class ProviderAudio:
     path: Path
     media_type: str
     format: str
+    response_bytes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

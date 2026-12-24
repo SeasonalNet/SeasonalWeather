@@ -18,6 +18,8 @@ from typing import Any, cast
 import httpx2
 
 from ...configuration.semantic_rules import remote_tts_base_url_error
+from ...observability.metrics import MetricsRegistry
+from ...observability.tts_metrics import TtsMetricsCollector
 from ..cancellation import explicit_cancellation
 from ..failures import ProcessFailure
 from ..models import SynthesisRequest
@@ -235,6 +237,8 @@ def _seasonal_synthesis(
                 )
             )
             if failure.classification == "authentication_failed" and auth_attempt == 0:
+                if adapter._tts_metrics is not None:
+                    adapter._tts_metrics.observe_transport_retry(adapter.backend_id, "auth")
                 refresh_deadline = min(
                     synthesis_deadline,
                     _provider_deadline(operation_deadline, adapter.config.token_timeout_seconds),
@@ -271,7 +275,7 @@ def _seasonal_synthesis(
             operation_deadline=operation_deadline,
             cancellation=cancellation,
         )
-        return ProviderAudio(output, "audio/wav", "wav")
+        return ProviderAudio(output, "audio/wav", "wav", response_bytes=len(body.data))
     raise ProcessFailure("authentication_failed", "seasonal_ttsd authentication failed")
 
 
@@ -380,9 +384,17 @@ class _OwnedResponse:
 class _RemoteAdapter:
     backend_id = "remote"
 
-    def __init__(self, *, transport: TransportLike | None = None, verify_tls: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        transport: TransportLike | None = None,
+        verify_tls: bool = True,
+        metrics: MetricsRegistry | None = None,
+    ) -> None:
         self._transport = transport
         self._verify_tls = verify_tls
+        self._metrics = metrics
+        self._tts_metrics = TtsMetricsCollector(metrics) if metrics is not None else None
         self._transport_lock = Lock()
 
     def _request(
@@ -474,8 +486,14 @@ class _RemoteAdapter:
 class SeasonalTtsdAdapter(_RemoteAdapter):
     backend_id = "seasonal_ttsd"
 
-    def __init__(self, config: SeasonalTtsdConfig, *, transport: TransportLike | None = None) -> None:
-        super().__init__(transport=transport, verify_tls=config.verify_tls)
+    def __init__(
+        self,
+        config: SeasonalTtsdConfig,
+        *,
+        transport: TransportLike | None = None,
+        metrics: MetricsRegistry | None = None,
+    ) -> None:
+        super().__init__(transport=transport, verify_tls=config.verify_tls, metrics=metrics)
         self.config = config
         self._token: _AccessToken | None = None
         self._token_lock = Lock()
@@ -533,7 +551,15 @@ class SeasonalTtsdAdapter(_RemoteAdapter):
             )
             if cached is not None:
                 return cached
-            self._token = _exchange_seasonal_token(self, operation_deadline, provider_deadline, cancellation, now)
+            reason = "forced" if force_refresh else ("initial" if self._token is None else "refresh")
+            try:
+                self._token = _exchange_seasonal_token(self, operation_deadline, provider_deadline, cancellation, now)
+            except ProcessFailure:
+                if self._tts_metrics is not None:
+                    self._tts_metrics.observe_auth_refresh(self.backend_id, result="failure", reason=reason)
+                raise
+            if self._tts_metrics is not None:
+                self._tts_metrics.observe_auth_refresh(self.backend_id, result="success", reason=reason)
             return self._token.value
         finally:
             self._token_lock.release()
@@ -542,8 +568,14 @@ class SeasonalTtsdAdapter(_RemoteAdapter):
 class OpenAICompatibleAdapter(_RemoteAdapter):
     backend_id = "openai_compatible"
 
-    def __init__(self, config: OpenAICompatibleConfig, *, transport: TransportLike | None = None) -> None:
-        super().__init__(transport=transport, verify_tls=config.verify_tls)
+    def __init__(
+        self,
+        config: OpenAICompatibleConfig,
+        *,
+        transport: TransportLike | None = None,
+        metrics: MetricsRegistry | None = None,
+    ) -> None:
+        super().__init__(transport=transport, verify_tls=config.verify_tls, metrics=metrics)
         self.config = config
 
     def synthesize(
@@ -638,6 +670,6 @@ class OpenAICompatibleAdapter(_RemoteAdapter):
                 operation_deadline=deadline,
                 cancellation=cancellation,
             )
-            return ProviderAudio(output, media_type, self.config.response_format)
+            return ProviderAudio(output, media_type, self.config.response_format, response_bytes=len(body.data))
         finally:
             pass
