@@ -41,6 +41,7 @@ from .configuration_reload.safe_point import (
 )
 from .database.archive_replication import ArchiveReplication
 from .database.postgresql import PostgresPreflight
+from .database.postgresql_metrics import PostgresMetricsCollector
 from .database.postgresql_migrations import PostgresMigrationRunner
 from .lifecycle import (
     Lifecycle,
@@ -124,6 +125,12 @@ from .broadcast.station_feed_runtime import (
 )
 
 # _VTEC_FIND_RE and _VTEC_PARSE_RE are now imported from .alerts.vtec above.
+
+
+def _postgres_metrics(metrics: MetricsRegistry | None) -> PostgresMetricsCollector | None:
+    if metrics is None:
+        return None
+    return PostgresMetricsCollector(metrics)
 
 
 def _setup_logging(
@@ -242,7 +249,8 @@ class Orchestrator:
             migrate=postgres_migrations.apply_startup_migrations,
         )
 
-        self.archive_replication = ArchiveReplication.from_config(self.database, cfg)
+        postgres_metrics = _postgres_metrics(metrics)
+        self.archive_replication = ArchiveReplication.from_config(self.database, cfg, postgres_metrics)
 
         self.segment_registry = DEFAULT_SEGMENT_REGISTRY.resolve(cfg.cycle)
         self.cycle_builder = CycleBuilder(

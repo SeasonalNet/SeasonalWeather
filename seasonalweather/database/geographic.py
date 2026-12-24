@@ -8,6 +8,7 @@ SAME/UGC path when it is unavailable or a dataset has no usable geometry.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from psycopg.types.json import Jsonb
 from ..config import OptionalServiceNetworkConfig, PostgresArchiveConfig
 from ..diagnostics.bindings import FOUNDATION_CODES
 from .postgresql import PostgresConnection, PostgresConnector, default_postgres_connector
+from .postgresql_metrics import PostgresMetricsCollector, classify_postgres_failure
 
 _MAX_SOURCE_IDENTITY = 512
 _MAX_SOURCE_VERSION = 256
@@ -240,12 +242,14 @@ class GeographicDatasetRepository:
         network: OptionalServiceNetworkConfig,
         *,
         connector: PostgresConnector | None = None,
+        metrics: PostgresMetricsCollector | None = None,
     ) -> None:
         if not network.enabled:
             raise ValueError("PostgreSQL geographic access is disabled by configuration")
         self._schema: str = _identifier(configuration.schema, "database.postgres.schema")
         self._network: OptionalServiceNetworkConfig = network
         self._connector: PostgresConnector = connector or default_postgres_connector()
+        self._metrics: PostgresMetricsCollector | None = metrics
 
     def stage_import(
         self,
@@ -270,7 +274,7 @@ class GeographicDatasetRepository:
             "previous_version_id, metadata) VALUES "
             "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         )
-        with self.transaction() as connection:
+        with self.transaction(spatial=any(feature.geometry_wkt is not None for feature in normalized)) as connection:
             connection.execute(
                 statement,
                 (
@@ -294,6 +298,9 @@ class GeographicDatasetRepository:
         return version
 
     def query_features(self, query: GeographicFeatureQuery) -> tuple[GeographicFeature, ...]:
+        started = time.perf_counter()
+        success = False
+        rows_read = 0
         connection = self._connector.connect(self._network)
         try:
             self._set_search_path(connection)
@@ -312,7 +319,8 @@ class GeographicDatasetRepository:
                     (query.dataset_version_id, query.limit),
                 )
             rows = cast(Sequence[Sequence[object]], result.fetchall())
-            return tuple(
+            rows_read = len(rows)
+            features = tuple(
                 GeographicFeature(
                     id=cast(UUID, row[0]),
                     source_feature_id=str(row[1]),
@@ -321,10 +329,18 @@ class GeographicDatasetRepository:
                 )
                 for row in rows
             )
+            success = True
+            return features
         finally:
             connection.close()
+            if self._metrics is not None:
+                self._metrics.observe_query(
+                    "geographic", time.perf_counter() - started, rows_read=rows_read, spatial=True, success=success
+                )
 
     def feature_count(self, version_id: UUID) -> int:
+        started = time.perf_counter()
+        success = False
         connection = self._connector.connect(self._network)
         try:
             self._set_search_path(connection)
@@ -334,9 +350,13 @@ class GeographicDatasetRepository:
                     "SELECT count(*) FROM geographic_features WHERE dataset_version_id = %s", (version_id,)
                 ).fetchone(),
             )
-            return int(str(row[0])) if row else 0
+            count = int(str(row[0])) if row else 0
+            success = True
+            return count
         finally:
             connection.close()
+            if self._metrics is not None:
+                self._metrics.observe_query("geographic", time.perf_counter() - started, rows_read=1, success=success)
 
     def validate_staged(
         self,
@@ -357,7 +377,7 @@ class GeographicDatasetRepository:
             _validate_version_srid(expected_srid)
 
         try:
-            with self.transaction() as connection:
+            with self.transaction(spatial=True) as connection:
                 dataset_type, coordinate_srid, previous_version_id = _load_validation_version(connection, version_id)
                 feature_count, invalid_geometry_count, srid_mismatch_count = _geometry_counts(
                     connection, version_id, coordinate_srid
@@ -574,17 +594,26 @@ class GeographicDatasetRepository:
         )
 
     @contextmanager
-    def transaction(self) -> Generator[PostgresConnection, None, None]:
+    def transaction(self, *, spatial: bool = False) -> Generator[PostgresConnection, None, None]:
+        started = time.perf_counter()
+        success = False
         connection = self._connector.connect(self._network)
         try:
             self._set_search_path(connection)
             yield connection
             connection.commit()
-        except BaseException:
+            success = True
+        except BaseException as exc:
             connection.rollback()
+            if self._metrics is not None:
+                self._metrics.observe_transaction_failure("geographic", classify_postgres_failure(exc))
             raise
         finally:
             connection.close()
+            if self._metrics is not None:
+                self._metrics.observe_query(
+                    "geographic", time.perf_counter() - started, spatial=spatial, success=success
+                )
 
 
 class GeographicImportPipeline:

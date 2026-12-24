@@ -1,5 +1,6 @@
 """Controller-owned PostgreSQL archive persistence, independent of SQLite runtime state."""
 
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from ..config import OptionalServiceNetworkConfig, PostgresArchiveConfig
 from .postgresql import default_postgres_connector
+from .postgresql_metrics import PostgresMetricsCollector, classify_postgres_failure
 from .postgresql_migrations import PostgresMigrationConnection, PostgresMigrationConnector, _identifier
 
 
@@ -104,12 +106,14 @@ class PostgresArchiveRepository:
         network: OptionalServiceNetworkConfig,
         *,
         connector: PostgresMigrationConnector | None = None,
+        metrics: PostgresMetricsCollector | None = None,
     ) -> None:
         if not network.enabled:
             raise ValueError("PostgreSQL archive access is disabled by configuration")
         self._schema = _identifier(configuration.schema, "database.postgres.schema")
         self._network = network
         self._connector = connector or default_postgres_connector()
+        self._metrics = metrics
 
     def insert_many(self, records: tuple[ArchiveRecord, ...]) -> None:
         """Insert a parent-first batch, with no implicit overwrite or deduplication."""
@@ -124,7 +128,7 @@ class PostgresArchiveRepository:
     def _insert(self, records: tuple[ArchiveRecord, ...], *, replay: bool) -> None:
         if not records:
             return
-        with self.transaction() as connection:
+        with self.transaction(rows_written=len(records)) as connection:
             for record in records:
                 self.insert_record(connection, record, replay=replay)
 
@@ -149,16 +153,28 @@ class PostgresArchiveRepository:
         connection.execute(statement.as_string(), _insert_values(record, columns))
 
     @contextmanager
-    def transaction(self) -> Iterator[PostgresMigrationConnection]:
+    def transaction(self, *, rows_written: int = 0) -> Iterator[PostgresMigrationConnection]:
+        started = time.perf_counter()
+        success = False
         connection = self._connector.connect(self._network)
         try:
             yield connection
             connection.commit()
-        except BaseException:
+            success = True
+        except BaseException as exc:
             connection.rollback()
+            if self._metrics is not None:
+                self._metrics.observe_transaction_failure("archive", classify_postgres_failure(exc))
             raise
         finally:
             connection.close()
+            if self._metrics is not None:
+                self._metrics.observe_query(
+                    "archive",
+                    time.perf_counter() - started,
+                    success=success,
+                    rows_written=rows_written if success else 0,
+                )
 
     def get(self, table: ArchiveTable, record_id: UUID) -> ArchiveRecord | None:
         columns = _columns(table)

@@ -625,4 +625,83 @@ def create_default_metrics() -> MetricsRegistry:
         "Optional observability sink deliveries that failed without blocking callers.",
         labels=("sink",),
     )
+    registry.register_histogram(
+        "seasonalweather_postgresql_query_duration_seconds",
+        "PostgreSQL query latency by bounded adapter workload.",
+        labels=("workload",),
+        max_series=16,
+    )
+    registry.register_counter(
+        "seasonalweather_postgresql_queries_total",
+        "PostgreSQL query outcomes by bounded adapter workload.",
+        labels=("workload", "result"),
+        max_series=16,
+    )
+    registry.register_counter(
+        "seasonalweather_postgresql_rows_read_total",
+        "Rows read by bounded PostgreSQL adapter workload.",
+        labels=("workload",),
+        max_series=8,
+    )
+    registry.register_counter(
+        "seasonalweather_postgresql_rows_written_total",
+        "Rows written by bounded PostgreSQL adapter workload.",
+        labels=("workload",),
+        max_series=8,
+    )
+    registry.register_histogram(
+        "seasonalweather_postgis_query_duration_seconds",
+        "PostGIS query latency by bounded geographic operation.",
+        labels=("operation",),
+        max_series=8,
+    )
+    registry.register_counter(
+        "seasonalweather_postgresql_transaction_failures_total",
+        "PostgreSQL transaction failures by bounded workload and class.",
+        labels=("workload", "failure_class"),
+        max_series=32,
+    )
+    registry.register_gauge(
+        "seasonalweather_postgresql_pg_stat_statements_available",
+        "Whether the optional pg_stat_statements scrape returned data.",
+    )
+    for name, help_text in (
+        ("seasonalweather_postgresql_query_calls", "Cumulative calls from bounded pg_stat_statements groups."),
+        (
+            "seasonalweather_postgresql_query_time_seconds",
+            "Cumulative execution time from bounded pg_stat_statements groups.",
+        ),
+        ("seasonalweather_postgresql_query_rows", "Cumulative rows from bounded pg_stat_statements groups."),
+        ("seasonalweather_postgresql_sequential_scans", "Cumulative sequential scans from bounded query groups."),
+        ("seasonalweather_postgresql_index_scans", "Cumulative index scans from bounded query groups."),
+        ("seasonalweather_postgresql_shared_blocks_read", "Shared blocks read from bounded query groups."),
+        ("seasonalweather_postgresql_shared_blocks_hit", "Shared blocks hit from bounded query groups."),
+    ):
+        registry.register_gauge(name, help_text, labels=("rank", "query_class"), max_series=16)
+    registry.register_gauge("seasonalweather_postgresql_connections", "Current PostgreSQL connections.")
+    registry.register_gauge("seasonalweather_postgresql_connection_limit", "Configured PostgreSQL connection limit.")
+    registry.register_gauge("seasonalweather_postgresql_locks", "Current PostgreSQL waiting locks.")
+    registry.register_gauge("seasonalweather_postgresql_write_rate", "Cumulative PostgreSQL row writes.")
+    registry.register_gauge(
+        "seasonalweather_postgresql_database_size_bytes", "Current PostgreSQL database size in bytes."
+    )
+    registry.register_gauge("seasonalweather_postgresql_outbox_backlog", "Current local archive outbox backlog.")
+    registry.register_gauge(
+        "seasonalweather_postgresql_outbox_backlog_age_seconds", "Age of the oldest archive outbox item."
+    )
+    registry.register_counter(
+        "seasonalweather_postgresql_outbox_drained_total", "Archive outbox records drained to PostgreSQL."
+    )
+    registry.register_histogram(
+        "seasonalweather_postgresql_materialized_view_refresh_seconds",
+        "Materialized-view refresh duration by bounded view class.",
+        labels=("view",),
+        max_series=8,
+    )
+    registry.register_histogram(
+        "seasonalweather_postgresql_backup_restore_seconds",
+        "Backup and restore duration by bounded operation and result.",
+        labels=("kind", "result"),
+        max_series=8,
+    )
     return registry

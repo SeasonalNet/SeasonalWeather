@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from ..config import AppConfig
@@ -12,9 +12,22 @@ from ..diagnostics.bindings import FOUNDATION_CODES
 from .core import SeasonalDatabase
 from .postgresql import postgres_failure_rule
 from .postgresql_archive import ArchiveOrigin, ArchiveRecord, ArchiveTable, PostgresArchiveRepository
+from .postgresql_metrics import PostgresMetricsCollector
 
 log = logging.getLogger(__name__)
 _BATCH_SIZE = 32
+
+
+def _outbox_age_seconds(oldest: object) -> float | None:
+    if oldest is None:
+        return None
+    try:
+        recorded = datetime.fromisoformat(str(oldest))
+        if recorded.tzinfo is None:
+            recorded = recorded.replace(tzinfo=UTC)
+        return max(0.0, (datetime.now(UTC) - recorded).total_seconds())
+    except (OverflowError, TypeError, ValueError):
+        return None
 
 
 def _decode_payload(raw: str) -> dict[str, object]:
@@ -28,21 +41,37 @@ def _decode_payload(raw: str) -> dict[str, object]:
 
 
 class ArchiveReplication:
-    def __init__(self, db: SeasonalDatabase, archive: PostgresArchiveRepository) -> None:
+    def __init__(
+        self,
+        db: SeasonalDatabase,
+        archive: PostgresArchiveRepository,
+        metrics: PostgresMetricsCollector | None = None,
+    ) -> None:
         self.db = db
         self.archive = archive
+        self.metrics = metrics
         self.retrying = False
         self.has_committed = False
 
     @classmethod
-    def from_config(cls, db: SeasonalDatabase | None, cfg: AppConfig) -> "ArchiveReplication | None":
+    def from_config(
+        cls,
+        db: SeasonalDatabase | None,
+        cfg: AppConfig,
+        metrics: PostgresMetricsCollector | None = None,
+    ) -> "ArchiveReplication | None":
         if db is None or not db.archive_outbox_enabled:
             return None
-        return cls(db, PostgresArchiveRepository(cfg.database.postgres, cfg.network.postgresql))
+        return cls(
+            db,
+            PostgresArchiveRepository(cfg.database.postgres, cfg.network.postgresql, metrics=metrics),
+            metrics,
+        )
 
     def backlog(self) -> dict[str, object]:
         with self.db.connect() as conn:
             count, oldest = conn.execute("SELECT COUNT(*), MIN(recorded_at) FROM archive_outbox").fetchone()
+        self._observe_outbox(count, oldest)
         return {"outbox_pending": count, "outbox_oldest_at": oldest}
 
     def drain_batch(self) -> int:
@@ -66,7 +95,26 @@ class ArchiveReplication:
         self.archive.replay_many(records)
         with self.db.transaction() as conn:
             _ = conn.executemany("DELETE FROM archive_outbox WHERE id = ?", [(row["id"],) for row in rows])
+        if self.metrics is not None:
+            try:
+                with self.db.connect() as conn:
+                    pending, oldest = conn.execute("SELECT COUNT(*), MIN(recorded_at) FROM archive_outbox").fetchone()
+                self._observe_outbox(pending, oldest, drained=len(rows))
+            except Exception:
+                log.debug("Archive outbox metrics could not be collected", exc_info=True)
         return len(rows)
+
+    def _observe_outbox(self, pending: object, oldest: object, *, drained: int = 0) -> None:
+        if self.metrics is None:
+            return
+        try:
+            if not isinstance(pending, (bytes, float, int, str)):
+                return
+            self.metrics.observe_outbox(
+                pending=int(pending), oldest_age_seconds=_outbox_age_seconds(oldest), drained=drained
+            )
+        except Exception:
+            log.debug("Archive outbox metrics could not be recorded", exc_info=True)
 
     @staticmethod
     def _diagnose_retry(sink: object, exc: Exception) -> None:
