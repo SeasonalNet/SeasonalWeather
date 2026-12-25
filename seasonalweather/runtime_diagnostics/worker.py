@@ -12,6 +12,7 @@ from typing import Any
 from seasonalweather.diagnostics import load_catalog
 from seasonalweather.diagnostics.bindings import RUNTIME_CODES
 from seasonalweather.diagnostics.namespaces import NAMESPACE_BY_TOKEN, NamespaceState
+from seasonalweather.observability.lifecycle_metrics import metrics_or_default
 from seasonalweather.swwp.messages import (
     DiagnosticTransition,
     WorkerDiagnostic,
@@ -176,7 +177,10 @@ class WorkerDiagnosticTranslator:
         compatible_schema = diagnostic.diagnostic_schema_version == catalog.diagnostic_schema_version
         compatible_envelope = diagnostic.envelope_schema_version == WORKER_DIAGNOSTIC_ENVELOPE_VERSION
         compatible_catalog = diagnostic.catalog_version == catalog.diagnostic_catalog_version
-        if not compatible_schema or not compatible_envelope or not compatible_catalog:
+        if not (compatible_schema and compatible_envelope and compatible_catalog):
+            self._observe_version_mismatches(
+                schema=compatible_schema, envelope=compatible_envelope, catalog=compatible_catalog
+            )
             return self._compatibility(
                 diagnostic,
                 worker_id=worker_id,
@@ -278,6 +282,14 @@ class WorkerDiagnosticTranslator:
             self._owners.pop(relationship.occurrence_id, None)
         self._relationships.move_to_end(key)
         return acknowledgment
+
+    def _observe_version_mismatches(self, *, schema: bool, envelope: bool, catalog: bool) -> None:
+        metrics = metrics_or_default(self.service.metrics)
+        for dimension, compatible in (("schema", schema), ("envelope", envelope), ("catalog", catalog)):
+            if not compatible:
+                _ = metrics.safe_inc(
+                    "seasonalweather_diagnostic_version_mismatches_total", labels={"dimension": dimension}
+                )
 
     def _compatibility(
         self,

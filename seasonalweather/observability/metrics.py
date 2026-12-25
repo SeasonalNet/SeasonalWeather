@@ -10,6 +10,8 @@ from typing import final
 
 from seasonalweather.swwp.messages import WorkerTelemetry, WorkerTelemetrySample
 
+from .job_metrics import register_job_metrics
+from .lifecycle_metrics import register_lifecycle_metrics
 from .schema import (
     DEFAULT_MAX_SERIES,
     DEFAULT_RETENTION_SECONDS,
@@ -22,6 +24,7 @@ from .schema import (
     validate_metric_schema,
 )
 from .telemetry import TelemetryAllowlist, TelemetryRejection, default_telemetry_allowlist
+from .worker_metrics import register_worker_metrics
 
 
 class MetricError(ValueError):
@@ -125,7 +128,8 @@ class MetricsRegistry:
             raise MetricError(f"{name} is not a counter")
         with self._lock:
             self._ensure_series_capacity(definition, key, self._values)
-            self._values[key] = self._values.get(key, 0.0) + normalized_value
+            total = self._values.get(key, 0.0) + normalized_value
+            self._values[key] = _metric_value(total, allow_negative=False, kind="counter total")
 
     def safe_inc(self, name: str, value: float = 1.0, *, labels: Mapping[str, object] | None = None) -> bool:
         """Record optional telemetry without affecting the instrumented work."""
@@ -310,6 +314,11 @@ class WorkerTelemetryMetricsPort:
         session_id: str,
         worker_epoch: int,
     ) -> tuple[int, int, str]:
+        if telemetry.schema_version != self.allowlist.schema_version:
+            count = len(telemetry.samples)
+            record_worker_telemetry(self.registry, "dropped", "schema_unsupported", count)
+            return 0, count, "worker telemetry schema unsupported"
+
         worker_labels = {
             "worker_id": worker_id,
             "worker_instance_id": worker_instance_id,
@@ -328,23 +337,28 @@ class WorkerTelemetryMetricsPort:
                 )
             except (MetricError, TelemetryRejection) as exc:
                 rejected += 1
-                reasons.add(getattr(exc, "reason", "metric_rejected"))
-                try:
-                    self.registry.inc(
-                        "seasonalweather_worker_telemetry_rejected_total",
-                        labels={
-                            "reason": getattr(exc, "reason", "metric_rejected")[:64],
-                            **worker_labels,
-                        },
-                    )
-                except MetricError:
+                reason = exc.reason if isinstance(exc, TelemetryRejection) else "metric_rejected"
+                reasons.add(reason)
+                record_worker_telemetry(self.registry, "rejected", reason, 1)
+                if not self.registry.safe_inc(
+                    "seasonalweather_worker_telemetry_rejected_total",
+                    labels={"reason": reason, **worker_labels},
+                ):
                     reasons.add("rejection_metric_unavailable")
             else:
                 accepted += 1
+        record_worker_telemetry(self.registry, "accepted", "allowlisted", accepted)
         summary = "accepted" if not rejected else f"accepted={accepted};rejected={rejected}"
         if reasons:
             summary += ";reasons=" + ",".join(sorted(reasons))[:128]
         return accepted, rejected, summary
+
+
+def record_worker_telemetry(registry: MetricsRegistry | None, outcome: str, reason: str, count: int) -> None:
+    if registry is not None and count:
+        _ = registry.safe_inc(
+            "seasonalweather_worker_telemetry_samples_total", count, labels={"outcome": outcome, "reason": reason}
+        )
 
 
 def _validate_metric_help(value: object) -> None:
@@ -586,6 +600,12 @@ def create_default_metrics() -> MetricsRegistry:
         labels=("build_id", "role", "instance_id"),
     )
     registry.register_counter(
+        "seasonalweather_worker_telemetry_samples_total",
+        "Controller worker telemetry sample outcomes without per-session labels.",
+        labels=("outcome", "reason"),
+        max_series=32,
+    )
+    registry.register_counter(
         "seasonalweather_worker_telemetry_rejected_total",
         "Worker telemetry samples rejected by the controller allowlist.",
         labels=("reason", "worker_id", "worker_instance_id", "swwp_session", "worker_epoch"),
@@ -788,4 +808,13 @@ def create_default_metrics() -> MetricsRegistry:
         labels=("backend", "purpose", "deadline_class", "engine", "voice", "model", "profile", "stage"),
         max_series=512,
     )
+    registry.register_counter(
+        "seasonalweather_artifact_result_rejections_total",
+        "Artifact results rejected by a controller fence before publication.",
+        labels=("stage", "reason"),
+        max_series=64,
+    )
+    register_job_metrics(registry)
+    register_lifecycle_metrics(registry)
+    register_worker_metrics(registry)
     return registry

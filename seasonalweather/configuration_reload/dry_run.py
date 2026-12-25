@@ -26,7 +26,7 @@ async def inspect_reload_candidate(active_path: str, candidate_path: str) -> tup
             policy=ValidationPolicy(warning_acknowledgment_required=True),
             clock=lambda: fixed,
         )
-        report = await validate_compiled(candidate, context=context)
+        report = await validate_compiled(candidate, context=context, operation="reload")
         if not report.decision.valid or candidate.value is None or active.value is None:
             return {
                 "outcome": "invalid",

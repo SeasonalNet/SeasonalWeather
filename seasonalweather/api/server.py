@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import uvicorn
 
@@ -69,6 +69,9 @@ from ..swwp.auth import BearerTokenRegistrationPolicy
 from ..swwp.constants import DEFAULT_LIMITS, ProtocolLimits
 from .api import create_app
 from .worker_sessions import LiveWorkerSession, LiveWorkerSessionManager, WorkerSocket
+
+if TYPE_CHECKING:
+    from ..observability.metrics import MetricsRegistry
 
 log = logging.getLogger("seasonalweather.api")
 
@@ -144,6 +147,7 @@ def _build_job_service(
     lifecycle: Lifecycle,
     *,
     diagnostic_sink: object | None = None,
+    metrics: MetricsRegistry | None = None,
 ) -> DurableJobService | None:
     if not cfg.jobs.enabled:
         return None
@@ -157,6 +161,7 @@ def _build_job_service(
         result_max_bytes=cfg.jobs.result_max_bytes,
         progress_retention=cfg.jobs.progress_retention,
         event_retention=cfg.jobs.event_retention,
+        metrics=metrics,
     )
     return DurableJobService(
         job_repository,
@@ -322,9 +327,14 @@ def _prepare_runtime_diagnostics(
     supervisor: TaskSupervisor,
     instance_id: str,
     build_info: BuildInfo | None = None,
+    metrics: MetricsRegistry | None = None,
 ) -> tuple[RuntimeDiagnosticService | None, CorrelationContext]:
     identity = (build_info or current_build_info()).build_identity
-    service = RuntimeDiagnosticService(OccurrenceRepository(database)) if database is not None else None
+    service = (
+        RuntimeDiagnosticService(OccurrenceRepository(database, metrics=metrics), metrics=metrics)
+        if database is not None
+        else None
+    )
     context = CorrelationContext(
         role=DiagnosticRole.CONTROLLER,
         instance_id=instance_id,
@@ -438,8 +448,9 @@ async def run_api_server(*, config_path: str, host: str | None = None, port: int
         component="controller",
         build_identity=build_info.build_identity,
     )
+    metrics_registry = create_default_metrics()
     secondary_failures = SecondaryFailureLedger()
-    fatal = [FatalBoundary(None, context, secondary_failures)]
+    fatal = [FatalBoundary(None, context, secondary_failures, metrics=metrics_registry)]
     enable_faulthandler()
     try:
         await _run_api_server_impl(
@@ -449,6 +460,7 @@ async def run_api_server(*, config_path: str, host: str | None = None, port: int
             instance_id=instance_id,
             fatal=fatal,
             build_info=build_info,
+            metrics=metrics_registry,
         )
     except (KeyboardInterrupt, SystemExit, asyncio.CancelledError):
         raise
@@ -467,12 +479,15 @@ async def _run_api_server_impl(
     instance_id: str,
     fatal: list[FatalBoundary],
     build_info: BuildInfo | None = None,
+    metrics: MetricsRegistry | None = None,
 ) -> None:
     build_info = build_info or current_build_info()
+    metrics_registry = metrics if metrics is not None else create_default_metrics()
     lifecycle_records = LifecycleRecordWriter(
         role="controller",
         instance_id=instance_id,
         build_info=build_info,
+        metrics=metrics_registry,
     )
     lifecycle_records.startup_identity()
     lifecycle_records.stage(LifecycleStage.SERVICE_STARTING, ready=False)
@@ -481,7 +496,6 @@ async def _run_api_server_impl(
     api_network = getattr(getattr(cfg, "network", None), "api", None)
     effective_host = str(host or getattr(api_network, "bind_host", "127.0.0.1"))
     effective_port = int(port if port is not None else getattr(api_network, "port", 9080))
-    metrics_registry = create_default_metrics()
     _setup_logging(
         cfg,
         role="controller",
@@ -521,6 +535,7 @@ async def _run_api_server_impl(
     lifecycle = Lifecycle(
         cfg.lifecycle,
         transition_callback=marker_integration.transition,
+        metrics=metrics_registry,
     )
     supervisor = TaskSupervisor(lifecycle)
     try:
@@ -559,6 +574,7 @@ async def _run_api_server_impl(
         supervisor=supervisor,
         instance_id=instance_id,
         build_info=build_info,
+        metrics=metrics_registry,
     )
     foundation_sink: Callable[[str], RuntimeDiagnosticSink] | None = None
     if diagnostic_service is not None:
@@ -627,16 +643,19 @@ async def _run_api_server_impl(
         diagnostic_service,
         context,
         fatal[0].secondary_failures,
+        metrics=metrics_registry,
     )
     job_service = _build_job_service(
         cfg,
         lifecycle,
         diagnostic_sink=(foundation_sink("job.") if foundation_sink is not None else None),
+        metrics=metrics_registry,
     )
     auth_service = _build_auth_service(cfg, db)
     command_store = CommandStore(
         database=db,
         lifecycle=lifecycle,
+        metrics=metrics_registry,
     )
     segment_store = getattr(orch, "_seg_store", None)
     if segment_store is not None:
@@ -659,6 +678,7 @@ async def _run_api_server_impl(
             work_root=_artifact_root(cfg),
             maximum_bytes=cfg.audio.generated_audio_policy.maximum_bytes,
             maximum_duration_seconds=cfg.audio.generated_audio_policy.maximum_duration_seconds,
+            metrics=metrics_registry,
         )
         orch.artifact_service = artifact_composition.service
         orch.artifact_results = artifact_composition.results
@@ -688,6 +708,7 @@ async def _run_api_server_impl(
             durable_swwp,
             clock=lambda: dt.datetime.now(dt.UTC),
             id_factory=lambda prefix: f"{prefix}-{uuid.uuid4().hex[:20]}",
+            metrics=metrics_registry,
         )
         diagnostic_swwp = (
             WorkerDiagnosticTranslator(diagnostic_service, instance_id) if diagnostic_service is not None else None
@@ -716,6 +737,7 @@ async def _run_api_server_impl(
                 diagnostics=diagnostic_swwp,
                 telemetry=telemetry_swwp,
                 metrics=metrics_registry,
+                controller_release=(build_info.software_version, build_info.build_identity),
                 heartbeat_interval_seconds=swwp_cfg.heartbeat_interval_seconds,
                 heartbeat_timeout_seconds=swwp_cfg.heartbeat_timeout_seconds,
                 lease_seconds=swwp_cfg.lease_seconds,
@@ -745,7 +767,7 @@ async def _run_api_server_impl(
             candidate_store=candidate_store,
             repository=ReloadRepository(db),
             command_store=command_store,
-            validation_jobs=ValidationJobRunner(candidate_store, job_service),
+            validation_jobs=ValidationJobRunner(candidate_store, job_service, metrics=metrics_registry),
             resource_preparer=OrchestratorResourcePreparer(orch, orch.reload_activities),
             safe_points=SafePointCoordinator(
                 orch.reload_activities,
@@ -754,6 +776,7 @@ async def _run_api_server_impl(
             active_configuration=orch.cfg,
             supervisor=supervisor,
             diagnostic_promoter=_reload_diagnostic_promoter(diagnostic_service, context),
+            metrics=metrics_registry,
         )
         await reload_service.reconcile_startup()
     if artifact_composition is not None:
@@ -771,6 +794,11 @@ async def _run_api_server_impl(
             else ()
         ),
     )
+
+    async def collect_metrics() -> None:
+        if job_service is not None:
+            await asyncio.to_thread(job_service.observe_metrics)
+
     app = create_app(
         control,
         store=command_store,
@@ -781,6 +809,7 @@ async def _run_api_server_impl(
         diagnostic_service=diagnostic_service,
         build_info=build_info,
         metrics=metrics_registry,
+        collect_metrics=collect_metrics,
         instance_id=instance_id,
         swwp_manager=swwp_manager,
         swwp_session_factory=swwp_session_factory,

@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         environment_inputs=_environment_identities(),
         policy=ValidationPolicy(warning_blocks=args.warnings_as_errors),
     )
-    report = asyncio.run(validate_compiled(compiled, context=context))
+    report = asyncio.run(validate_compiled(compiled, context=context, operation="lint"))
     succeeded = report.decision.valid and (not args.preflight or report.decision.preflight_ready)
     _emit_report(compiled, report, output_format=args.format, succeeded=succeeded)
     return 0 if succeeded else 1

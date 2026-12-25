@@ -23,6 +23,7 @@ from seasonalweather.job_store import DurableJobService, JobDatabase, JobReposit
 from seasonalweather.jobs.policies import JobType
 from seasonalweather.jobs.worker_client import WorkerInputStore, WorkerSynthesisClient, WorkerSynthesisConfiguration
 from seasonalweather.lifecycle import Lifecycle
+from seasonalweather.observability import create_default_metrics
 from seasonalweather.swwp.adapter import JobStoreSwwpAdapter
 from seasonalweather.swwp.codec import decode, encode
 from seasonalweather.swwp.messages import Envelope, JobResult, LeaseRef
@@ -155,11 +156,13 @@ def test_swwp_artifact_result_promotes_then_commits_and_replays(tmp_path) -> Non
         lifecycle=lifecycle,
         configuration_generation=7,
     )
+    metrics = create_default_metrics()
     composition = build_controller_artifact_composition(
         orch,
         repository,
         work_root=tmp_path,
         maximum_bytes=8192,
+        metrics=metrics,
     )
     assert composition.activities is activities
     artifact_service = composition.service
@@ -196,6 +199,10 @@ def test_swwp_artifact_result_promotes_then_commits_and_replays(tmp_path) -> Non
     orch.configuration_generation = 8
     with pytest.raises(ValueError, match="stale_configuration_generation"):
         adapter.result(message)
+    assert (
+        'artifact_result_rejections_total{reason="stale_configuration_generation",stage="admission"} 1'
+        in metrics.render()
+    )
     orch.configuration_generation = 7
     failure: list[BaseException] = []
 

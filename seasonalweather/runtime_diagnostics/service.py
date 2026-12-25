@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from seasonalweather.diagnostics import load_catalog
 from seasonalweather.diagnostics.models import DiagnosticDefinition
+from seasonalweather.observability.lifecycle_metrics import record_diagnostic
 
 from .evidence import capture_exception
 from .fingerprint import fingerprint
@@ -23,6 +24,9 @@ from .models import (
 from .redaction import redact_text
 from .repository import OccurrenceRepository, RecordResult
 
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
+
 
 class RuntimeDiagnosticService:
     def __init__(
@@ -30,8 +34,10 @@ class RuntimeDiagnosticService:
         repository: OccurrenceRepository,
         *,
         clock: Callable[[], dt.datetime] | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self.repository = repository
+        self.metrics = metrics
         self.clock = clock or (lambda: dt.datetime.now(dt.UTC))
 
     def initialize(self) -> None:
@@ -71,7 +77,14 @@ class RuntimeDiagnosticService:
     def promote(self, instance: RuntimeDiagnostic) -> RecordResult:
         if instance.transition_intent is not TransitionIntent.ACTIVATE:
             raise ValueError("resolution requires an existing controller occurrence identity")
-        return self.repository.record(instance, fingerprint(instance))
+        record_diagnostic(self.metrics, "emission", instance.code, "promote", severity=instance.severity)
+        try:
+            result = self.repository.record(instance, fingerprint(instance))
+        except Exception:
+            record_diagnostic(self.metrics, "occurrence", instance.code, "failed", severity=instance.severity)
+            raise
+        record_diagnostic(self.metrics, "occurrence", instance.code, result.disposition, severity=instance.severity)
+        return result
 
     def resolve(
         self,

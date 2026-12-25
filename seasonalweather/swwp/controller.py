@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ..capabilities.probes import CapabilityProbe as DomainCapabilityProbe
 from ..capabilities.probes import ProbeMode, ProbeReason
 from ..capabilities.registry import WorkerCapabilitySnapshot
 from ..jobs.contracts import AttemptOutcome
 from ..jobs.policies import FailureCategory, JobType, QueueClass
+from ..observability.metrics import record_worker_telemetry
+from ..observability.worker_metrics import worker_event
 from .adapter import DurableSwwpPort, remote_executors
 from .auth import (
     AuthenticatedPrincipal,
@@ -48,6 +50,7 @@ from .messages import (
     JobResult,
     LeaseRef,
     Payload,
+    ProtocolErrorPayload,
     Reconcile,
     ReconcileResult,
     Register,
@@ -61,6 +64,9 @@ from .messages import (
     WorkerTelemetryAck,
 )
 from .session import SessionMachine
+
+if TYPE_CHECKING:
+    from ..observability.metrics import MetricsRegistry
 
 _TERMINAL = {ControllerState.CLOSED, ControllerState.REJECTED, ControllerState.FAILED}
 
@@ -174,6 +180,8 @@ class ControllerSession(SessionMachine):
         telemetry: WorkerTelemetryPort | None = None,
         traceparent: str | None = None,
         require_worker_readiness: bool = False,
+        metrics: MetricsRegistry | None = None,
+        controller_release: tuple[str, str] | None = None,
     ) -> None:
         super().__init__(clock=clock, id_factory=id_factory, limits=limits, traceparent=traceparent)
         if controller_epoch < 1:
@@ -191,6 +199,8 @@ class ControllerSession(SessionMachine):
         self.diagnostics = diagnostics
         self.telemetry = telemetry
         self.require_worker_readiness = require_worker_readiness
+        self._metrics = metrics
+        self._controller_release = controller_release
         self.state = ControllerState.AWAITING_REGISTRATION
         self.session_id: str | None = None
         self.worker_id: str | None = None
@@ -267,10 +277,26 @@ class ControllerSession(SessionMachine):
                 fatal=True,
             )
         self.remember(incoming, responses)
+        self._record_responses(responses)
         return responses
+
+    def _record_responses(self, responses: tuple[Envelope, ...]) -> None:
+        for response in responses:
+            self._record_response(response.payload)
+
+    def _record_response(self, payload: Payload) -> None:
+        if isinstance(payload, ProtocolErrorPayload):
+            worker_event(self._metrics, "swwp_protocol_errors", stage="session", category=payload.category.value)
+        elif isinstance(payload, Registered):
+            worker_event(self._metrics, "swwp_registrations", result="accepted")
+        elif isinstance(payload, RegistrationRejected):
+            worker_event(self._metrics, "swwp_registrations", result=payload.category.value)
+            if payload.category is ProtocolErrorCategory.UNSUPPORTED_VERSION:
+                worker_event(self._metrics, "swwp_worker_compatibility", result="protocol_or_schema_incompatible")
 
     def _register(self, incoming: Envelope) -> tuple[Envelope, ...]:
         if not isinstance(incoming.payload, Register):
+            worker_event(self._metrics, "swwp_registrations", result="registration_required")
             return self._error_response(
                 incoming,
                 ProtocolErrorCategory.REGISTRATION_REQUIRED,
@@ -332,6 +358,7 @@ class ControllerSession(SessionMachine):
         self.authorized_capabilities = tuple(sorted(capabilities))
         self.selected_versions = selected
         self.state = ControllerState.ACTIVE
+        self._record_worker_release(registration)
         response = Registered(
             session_id=self.session_id,
             controller_epoch=self.controller_epoch,
@@ -356,6 +383,17 @@ class ControllerSession(SessionMachine):
             qualification_required=(capability_snapshot.probe_required if capability_snapshot is not None else False),
         )
         return (self._out(response), *self._capability_probe_frames())
+
+    def _record_worker_release(self, registration: Register) -> None:
+        if self._controller_release is None:
+            return
+        version, identity = self._controller_release
+        result = "same_release"
+        if registration.software_version != version:
+            result = "mixed_release"
+        elif registration.build_identity != identity:
+            result = "different_build"
+        worker_event(self._metrics, "swwp_worker_compatibility", result=result)
 
     @staticmethod
     def _registration_grants(
@@ -466,14 +504,22 @@ class ControllerSession(SessionMachine):
         )
 
     def _validate_session(self, incoming: Envelope) -> None:
-        if (
-            incoming.session_id != self.session_id
-            or incoming.controller_epoch != self.controller_epoch
-            or incoming.worker_id != self.worker_id
-            or incoming.worker_instance_id != self.worker_instance_id
-            or incoming.worker_epoch != self.worker_epoch
-        ):
-            raise StaleSessionError("stale or mismatched session identity")
+        mismatches = (
+            ("session", incoming.session_id != self.session_id),
+            ("controller_epoch", incoming.controller_epoch != self.controller_epoch),
+            ("worker", incoming.worker_id != self.worker_id),
+            ("worker_instance", incoming.worker_instance_id != self.worker_instance_id),
+            ("worker_epoch", incoming.worker_epoch != self.worker_epoch),
+        )
+        for reason, mismatch in mismatches:
+            if mismatch:
+                self._record_session_fence(reason)
+                raise StaleSessionError("stale or mismatched session identity")
+
+    def _record_session_fence(self, reason: str) -> None:
+        worker_event(self._metrics, "swwp_fences", reason=reason)
+        if reason in {"controller_epoch", "worker_epoch"}:
+            worker_event(self._metrics, "swwp_epochs", axis=reason.removesuffix("_epoch"), result="mismatch")
 
     def _active(self, incoming: Envelope) -> tuple[Envelope, ...]:
         payload = incoming.payload
@@ -483,7 +529,7 @@ class ControllerSession(SessionMachine):
             JobRejected: self._job_rejected,
             JobProgress: self._job_progress,
             JobFailed: self._job_failed,
-            CancelAcknowledged: self._no_response,
+            CancelAcknowledged: self._cancel_acknowledged,
             Drained: self._drained,
             Reconcile: self._reconcile,
             CapabilityUpdate: self._capability_update,
@@ -498,10 +544,12 @@ class ControllerSession(SessionMachine):
             raise ValueError("message type is not accepted from worker")
         return handler(payload)
 
-    def _heartbeat(self, payload: Heartbeat) -> tuple[Envelope, ...]:
+    def _renew_heartbeat_leases(
+        self, leases: tuple[LeaseRef, ...]
+    ) -> tuple[tuple[LeaseRef, ...], tuple[LeaseRef, ...]]:
         renewed = []
         reconcile = []
-        for lease in payload.active_leases:
+        for lease in leases:
             if self.assignments.get(self._lease_key(lease)) != "accepted":
                 reconcile.append(lease)
                 continue
@@ -510,6 +558,12 @@ class ControllerSession(SessionMachine):
                 renewed.append(lease)
             except (KeyError, ValueError, RuntimeError):
                 reconcile.append(lease)
+        if reconcile:
+            worker_event(self._metrics, "swwp_heartbeat_failures", len(reconcile), reason="lease_reconcile")
+        return tuple(renewed), tuple(reconcile)
+
+    def _heartbeat(self, payload: Heartbeat) -> tuple[Envelope, ...]:
+        renewed, reconcile = self._renew_heartbeat_leases(payload.active_leases)
         self.last_heartbeat_at = self.clock()
         self.worker_lifecycle_state = payload.lifecycle_state
         self.worker_ready = payload.ready
@@ -530,7 +584,7 @@ class ControllerSession(SessionMachine):
                 digest=payload.capability_digest,
             )
         return (
-            self._out(HeartbeatAck(renewed=tuple(renewed), reconcile=tuple(reconcile))),
+            self._out(HeartbeatAck(renewed=renewed, reconcile=reconcile)),
             *self._capability_probe_frames(),
         )
 
@@ -551,6 +605,7 @@ class ControllerSession(SessionMachine):
         if prior != "accepted":
             self._work_port().acknowledge(payload.lease)
             self.assignments[key] = "accepted"
+            worker_event(self._metrics, "swwp_acknowledgments", kind="assignment", result="accepted")
         return ()
 
     def _worker_diagnostic(self, payload: WorkerDiagnostic) -> tuple[Envelope, ...]:
@@ -587,6 +642,7 @@ class ControllerSession(SessionMachine):
             or self.worker_epoch is None
         ):
             accepted, rejected, summary = 0, len(payload.samples), "worker telemetry is unavailable"
+            record_worker_telemetry(self._metrics, "dropped", "port_unavailable", rejected)
         else:
             try:
                 accepted, rejected, summary = self.telemetry.handle(
@@ -598,6 +654,7 @@ class ControllerSession(SessionMachine):
                 )
             except Exception:
                 accepted, rejected, summary = 0, len(payload.samples), "worker telemetry rejected safely"
+                record_worker_telemetry(self._metrics, "dropped", "port_failed", rejected)
         return (
             self._out(
                 WorkerTelemetryAck(
@@ -624,6 +681,7 @@ class ControllerSession(SessionMachine):
         else:
             _ = self.durable.reject_unacknowledged(payload.lease)
         self.assignments[key] = "rejected"
+        worker_event(self._metrics, "swwp_acknowledgments", kind="assignment", result="rejected")
         return self._capability_probe_frames()
 
     def _job_progress(self, payload: JobProgress) -> tuple[Envelope, ...]:
@@ -681,8 +739,8 @@ class ControllerSession(SessionMachine):
         self._work_port().failure(payload)
         return ()
 
-    @staticmethod
-    def _no_response(_: object) -> tuple[Envelope, ...]:
+    def _cancel_acknowledged(self, _: CancelAcknowledged) -> tuple[Envelope, ...]:
+        worker_event(self._metrics, "swwp_acknowledgments", kind="cancel", result="received")
         return ()
 
     def _drained(self, payload: Drained) -> tuple[Envelope, ...]:
@@ -694,6 +752,13 @@ class ControllerSession(SessionMachine):
 
     def _reconcile(self, payload: Reconcile) -> tuple[Envelope, ...]:
         decisions = tuple(self._work_port().reconcile(item) for item in payload.items)
+        kind = "reconnect" if payload.prior_session_id is not None else "current"
+        worker_event(self._metrics, "swwp_reconciliations", kind=kind)
+        if payload.prior_controller_epoch is not None:
+            result = "same" if payload.prior_controller_epoch == self.controller_epoch else "changed"
+            worker_event(self._metrics, "swwp_epochs", axis="controller", result=result)
+        for decision in decisions:
+            worker_event(self._metrics, "swwp_reconcile_decisions", disposition=decision.disposition.value)
         return (self._out(ReconcileResult(decisions=decisions)),)
 
     def _capability_update(self, payload: CapabilityUpdate) -> tuple[Envelope, ...]:
@@ -769,6 +834,7 @@ class ControllerSession(SessionMachine):
 
     def _require_accepted(self, lease: LeaseRef) -> None:
         if self.assignments.get(self._lease_key(lease)) != "accepted":
+            worker_event(self._metrics, "swwp_fences", reason="assignment_not_accepted")
             raise ValueError("job message requires an accepted assignment")
 
     def _can_assign_work(self) -> bool:
@@ -820,6 +886,9 @@ class ControllerSession(SessionMachine):
         return self._out(Cancel(lease=lease, deadline_at=deadline_at, reason=reason))
 
     def reconcile_missed_acknowledgments(self) -> None:
+        outstanding = sum(state == "delivered" for state in self.assignments.values())
+        if outstanding:
+            worker_event(self._metrics, "swwp_acknowledgments", outstanding, kind="assignment", result="unobserved")
         self._work_port().reconcile_repository()
 
     def timed_out(self) -> bool:
@@ -831,6 +900,7 @@ class ControllerSession(SessionMachine):
             return False
         self._release_diagnostic_session()
         self.state = ControllerState.CLOSED
+        worker_event(self._metrics, "swwp_heartbeat_failures", reason="timeout")
         return True
 
     def transport_lost(self) -> None:

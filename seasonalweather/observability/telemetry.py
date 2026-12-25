@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import final
 
-from seasonalweather.swwp.messages import WorkerTelemetrySample
+from seasonalweather.jobs.contracts import AttemptOutcome
+from seasonalweather.jobs.policies import QueueClass
+from seasonalweather.jobs.registry import JOB_TYPE_POLICIES
+from seasonalweather.swwp.constants import ProtocolErrorCategory
+from seasonalweather.swwp.messages import CapabilityOperationalState, WorkerTelemetrySample
 
 from .schema import MAX_METRIC_LABELS
 
@@ -78,7 +83,12 @@ class TelemetryAllowlist:
 
     schema_version: int = 1
 
-    def __init__(self, rules: tuple[TelemetryRule, ...]) -> None:
+    def __init__(
+        self,
+        rules: tuple[TelemetryRule, ...],
+        *,
+        label_values: Mapping[str, frozenset[str]] | None = None,
+    ) -> None:
         if len(rules) > 128:
             raise ValueError("telemetry rule allowlist is too large")
         names = tuple(rule.name for rule in rules)
@@ -87,6 +97,7 @@ class TelemetryAllowlist:
         for rule in rules:
             _validate_rule(rule)
         self._rules: dict[str, TelemetryRule] = {rule.name: rule for rule in rules}
+        self._label_values: dict[str, frozenset[str]] = dict(label_values or {})
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -103,7 +114,10 @@ class TelemetryAllowlist:
         if set(sample.labels) != set(rule.labels):
             raise TelemetryRejection("labels_not_allowlisted")
         for key, raw_value in sample.labels.items():
-            _validate_sample_label(key, str(raw_value))
+            _validate_sample_label(key, raw_value)
+            allowed = self._label_values.get(key)
+            if allowed is not None and raw_value not in allowed:
+                raise TelemetryRejection("label_value_not_allowlisted")
 
     def validate_many(self, samples: tuple[WorkerTelemetrySample, ...]) -> tuple[int, int]:
         accepted = 0
@@ -126,5 +140,14 @@ def default_telemetry_allowlist() -> TelemetryAllowlist:
             TelemetryRule("worker_capability_state", "gauge", ("capability", "state")),
             TelemetryRule("worker_heartbeats_total", "counter", ()),
             TelemetryRule("worker_protocol_errors_total", "counter", ("category",)),
-        )
+        ),
+        label_values={
+            "queue": frozenset(item.value for item in QueueClass),
+            "outcome": frozenset(item.value for item in AttemptOutcome),
+            "state": frozenset(item.value for item in CapabilityOperationalState),
+            "category": frozenset(item.value for item in ProtocolErrorCategory),
+            "capability": frozenset(
+                requirement.name for policy in JOB_TYPE_POLICIES.values() for requirement in policy.capabilities
+            ),
+        },
     )

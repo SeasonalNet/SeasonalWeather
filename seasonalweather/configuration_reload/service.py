@@ -6,11 +6,12 @@ import asyncio
 import datetime as dt
 import hashlib
 import json
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from seasonalweather.commands.contracts import CommandRecord
 from seasonalweather.commands.service import CommandStore, IdempotencyConflictError
@@ -18,6 +19,7 @@ from seasonalweather.configuration import build_runtime_config
 from seasonalweather.configuration.compiler import CompiledConfiguration
 from seasonalweather.database.configuration_reload import ReloadAdmissionConflictError, ReloadRepository
 from seasonalweather.diagnostics.bindings import RELOAD_CODES, code_for_rule
+from seasonalweather.observability.lifecycle_metrics import metrics_or_default
 from seasonalweather.validation.pipeline import verify_report_mapping
 
 from .candidate_store import CandidateIntegrityError, CandidateStore
@@ -41,6 +43,9 @@ from .report_freshness import ReportFreshness, ReportFreshnessError, require_rep
 from .resources import ResourcePreparer
 from .safe_point import SafePointCoordinator, SafePointLease, SafePointTimeout
 from .validation_job import ValidationJobRunner
+
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
 
 
 class ReloadRejected(RuntimeError):
@@ -91,7 +96,9 @@ class ConfigurationReloadService:
         id_factory: Callable[[], str] = lambda: uuid.uuid4().hex,
         failure_injector: Callable[[str], None] = lambda _point: None,
         diagnostic_promoter: Callable[[str, str, BaseException], None] = lambda _code, _component, _error: None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
+        self.metrics = metrics
         self.config_path = str(config_path)
         self.candidates = candidate_store
         self.repository = repository
@@ -340,7 +347,27 @@ class ConfigurationReloadService:
         prior_result = await self._prior_terminal_result(command_id, command)
         if prior_result is not None:
             return prior_result
-        attempt_id = str(row["attempt_id"])
+        started = time.monotonic()
+        outcome = ReloadOutcome.FAILED
+        try:
+            result = await self._execute_admitted_command(command_id, str(row["attempt_id"]), request)
+            outcome = result.outcome
+            return result
+        except (asyncio.CancelledError, ReloadCancelled):
+            outcome = ReloadOutcome.CANCELLED
+            raise
+        except PostCommitRecoveryRequired:
+            outcome = ReloadOutcome.RECONCILIATION_REQUIRED
+            raise
+        finally:
+            labels = {"mode": "dry_run" if request.dry_run else "apply", "outcome": outcome}
+            metrics = metrics_or_default(self.metrics)
+            _ = metrics.safe_inc("seasonalweather_reload_outcomes_total", labels=labels)
+            _ = metrics.safe_observe(
+                "seasonalweather_reload_duration_seconds", time.monotonic() - started, labels=labels
+            )
+
+    async def _execute_admitted_command(self, command_id: str, attempt_id: str, request: ReloadRequest) -> ReloadResult:
         old = self._active
         old_candidate = self._active_candidate
         old_compiled = self._active_compiled
@@ -1106,10 +1133,7 @@ class ConfigurationReloadService:
             )
             if plan.required_disposition is ReloadDisposition.QUIESCENT:
                 self.repository.transition(attempt_id, ReloadPhase.AWAITING_SAFE_POINT, at=self._now())
-                progress["safe_lease"] = await self.safe_points.acquire(
-                    request.safe_point_timeout_seconds,
-                    abort=lambda: self._require_not_cancelled(request, attempt_id),
-                )
+                progress["safe_lease"] = await self._acquire_safe_point(request, attempt_id)
                 self._final_volatile_fence(
                     candidate,
                     report_ref,
@@ -1169,6 +1193,27 @@ class ConfigurationReloadService:
             self._active_candidate = candidate
             self._active_compiled = candidate_compiled
             self._failure_injector("after_durable_completion")
+
+    async def _acquire_safe_point(self, request: ReloadRequest, attempt_id: str) -> SafePointLease:
+        started = time.monotonic()
+        outcome = "failed"
+        try:
+            lease = await self.safe_points.acquire(
+                request.safe_point_timeout_seconds,
+                abort=lambda: self._require_not_cancelled(request, attempt_id),
+            )
+            outcome = "acquired"
+            return lease
+        except SafePointTimeout:
+            outcome = "timeout"
+            raise
+        except (asyncio.CancelledError, ReloadCancelled):
+            outcome = "cancelled"
+            raise
+        finally:
+            _ = metrics_or_default(self.metrics).safe_observe(
+                "seasonalweather_reload_safe_point_seconds", time.monotonic() - started, labels={"outcome": outcome}
+            )
 
     async def reconcile_startup(self) -> tuple[str, ...]:
         self.resource_preparer.synchronize_generation(self._active.generation)

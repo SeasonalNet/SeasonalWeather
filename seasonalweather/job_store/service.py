@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import sqlite3
 from collections.abc import Callable
 from typing import Any
 
 from ..diagnostics.bindings import FOUNDATION_CODES
 from ..job_admission import JobAdmissionService
 from ..jobs.policies import JobType
-from ..lifecycle import Lifecycle
-from .models import DurableAdmission, ReconciliationSummary, RepositoryHealth
+from ..lifecycle import AdmissionClosedError, Lifecycle
+from ..observability.job_metrics import PREFIX, count_job_metric
+from .models import DurableAdmission, JobStoreValidationError, ReconciliationSummary, RepositoryHealth
 from .repository import JobRepository
 
 
@@ -59,6 +61,7 @@ class DurableJobService:
         config_generation: int | None = None,
     ) -> DurableAdmission:
         if not self._reconciled:
+            self._observe_rejection(job_type, "not_reconciled")
             raise RuntimeError("job repository must reconcile before admission")
         try:
             specification = self._admission.admit(
@@ -70,20 +73,51 @@ class DurableJobService:
                 dedupe_key=dedupe_key,
                 config_generation=config_generation,
             )
+        except AdmissionClosedError:
+            self._observe_rejection(job_type, "closed")
+            raise
         except (TypeError, ValueError) as exc:
+            self._observe_rejection(job_type, "invalid")
             self._diagnose(
                 FOUNDATION_CODES["job.contract_incompatible"],
                 "A job request did not satisfy the admitted job contract.",
                 exc,
             )
             raise
-        return self.repository.admit(specification, at=self.clock())
+        try:
+            return self.repository.admit(specification, at=self.clock())
+        except JobStoreValidationError:
+            self._observe_rejection(job_type, "invalid")
+            raise
+
+    def _observe_rejection(self, job_type: JobType, disposition: str) -> None:
+        count_job_metric(
+            self.repository.metrics,
+            "job_admission_total",
+            job_type=job_type if isinstance(job_type, JobType) else "other",
+            disposition=disposition,
+        )
 
     def reconcile(self) -> ReconciliationSummary:
         return self.repository.reconcile(
             now=self.clock(),
             batch_size=self.reconciliation_batch_size,
         )
+
+    def observe_metrics(self) -> None:
+        """Refresh scrape-time job gauges without hiding repository read failures."""
+        metrics = self.repository.metrics
+        if metrics is None:
+            return
+        available = 0
+        if self._reconciled:
+            try:
+                self.repository.observe_pending_queues(now=self.clock())
+            except sqlite3.Error:
+                pass
+            else:
+                available = 1
+        _ = metrics.safe_set(PREFIX + "job_queue_snapshot_available", available)
 
     def health(self) -> RepositoryHealth:
         return self.repository.health(

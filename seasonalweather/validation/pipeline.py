@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import time
@@ -10,6 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from seasonalweather import __version__
 from seasonalweather.build_metadata import current_build_info
@@ -26,6 +28,7 @@ from seasonalweather.diagnostics.models import (
     DiagnosticSeverity,
 )
 from seasonalweather.jobs.registry import JOB_TYPE_POLICIES
+from seasonalweather.observability.lifecycle_metrics import ValidationTiming, record_diagnostic, record_validation
 from seasonalweather.swwp.constants import PROTOCOL_VERSION
 
 from .advisories import evaluate_advisories
@@ -57,6 +60,9 @@ from .preflight import (
 )
 from .rules import expected_rule_identities
 from .semantic import validate_semantics
+
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
 
 VALIDATION_REPORT_VERSION = 1
 VALIDATOR_STAMP_VERSION = 1
@@ -893,8 +899,44 @@ async def validate_compiled(
     compiled: CompiledConfiguration,
     *,
     context: ValidationContext | None = None,
+    operation: str = "check",
+    metrics: MetricsRegistry | None = None,
 ) -> ValidationReport:
     selected = context or ValidationContext()
+    started = time.monotonic()
+    outcome = doctor_outcome = "failed"
+    try:
+        report = await _validate_compiled(compiled, selected, timing=ValidationTiming(metrics, operation))
+        outcome = "valid" if report.decision.valid else "invalid"
+        for issue in report.issues:
+            record_diagnostic(metrics, "validation", issue.code, operation, severity=issue.severity)
+        if selected.preflight_enabled:
+            doctor_outcome = _observe_doctor_report(report, metrics)
+        return report
+    except asyncio.CancelledError:
+        outcome = doctor_outcome = "cancelled"
+        raise
+    except TimeoutError:
+        outcome = doctor_outcome = "timeout"
+        raise
+    finally:
+        record_validation(metrics, operation, outcome, started)
+        if selected.preflight_enabled:
+            record_validation(metrics, "doctor", doctor_outcome, started)
+
+
+def _observe_doctor_report(report: ValidationReport, metrics: MetricsRegistry | None) -> str:
+    preflight = report.stages[-1]
+    if preflight.state is StageState.SKIPPED:
+        return "skipped"
+    for issue in preflight.issues:
+        record_diagnostic(metrics, "validation", issue.code, "doctor", severity=issue.severity)
+    return "valid" if report.decision.preflight_ready else "invalid"
+
+
+async def _validate_compiled(
+    compiled: CompiledConfiguration, selected: ValidationContext, *, timing: ValidationTiming
+) -> ValidationReport:
     deadline = time.monotonic() + VALIDATION_ENVELOPE_SECONDS
     started = selected.clock().astimezone(dt.UTC)
     _ensure_within_validation_envelope(deadline)
@@ -902,7 +944,7 @@ async def validate_compiled(
         compiled,
         environment_inputs=selected.environment_inputs,
     )
-    stages = await _validation_stages(compiled, selected, deadline=deadline)
+    stages = await _validation_stages(compiled, selected, deadline=deadline, timing=timing)
     _ensure_within_validation_envelope(deadline)
     decision = evaluate_policy(stages, selected.policy)
     completed = selected.clock().astimezone(dt.UTC)
@@ -936,22 +978,21 @@ async def _validation_stages(
     context: ValidationContext,
     *,
     deadline: float,
+    timing: ValidationTiming,
 ) -> tuple[StageResult, ...]:
-    parse = StageResult(
-        ValidationStage.PARSE,
-        StageState.COMPLETED,
-        _compiler_issues(compiled, ValidationStage.PARSE),
-    )
+    with timing.stage(ValidationStage.PARSE):
+        parse = StageResult(
+            ValidationStage.PARSE, StageState.COMPLETED, _compiler_issues(compiled, ValidationStage.PARSE)
+        )
     if not compiled.report.parse_valid:
         return _skipped_after(parse, "Parse validation failed.")
-    schema = StageResult(
-        ValidationStage.SCHEMA,
-        StageState.COMPLETED,
-        _compiler_issues(compiled, ValidationStage.SCHEMA),
-    )
+    with timing.stage(ValidationStage.SCHEMA):
+        schema = StageResult(
+            ValidationStage.SCHEMA, StageState.COMPLETED, _compiler_issues(compiled, ValidationStage.SCHEMA)
+        )
     if not compiled.report.schema_valid or compiled.value is None:
         return (parse, *_skipped_after(schema, "Schema validation failed."))
-    return await _typed_stages(compiled, context, parse=parse, schema=schema, deadline=deadline)
+    return await _typed_stages(compiled, context, parse=parse, schema=schema, deadline=deadline, timing=timing)
 
 
 async def _typed_stages(
@@ -961,21 +1002,24 @@ async def _typed_stages(
     parse: StageResult,
     schema: StageResult,
     deadline: float,
+    timing: ValidationTiming,
 ) -> tuple[StageResult, ...]:
-    semantic = StageResult(
-        ValidationStage.SEMANTIC,
-        StageState.COMPLETED,
-        validate_semantics(compiled),
-    )
-    identity = context.compatibility_identity or current_compatibility_identity(compiled.report.resolved_config_schema)
-    supported = context.supported_compatibility or default_supported_compatibility()
-    capabilities = analyze_capabilities(context.capability_views, context.capability_needs)
-    compatibility = StageResult(
-        ValidationStage.COMPATIBILITY,
-        StageState.COMPLETED,
-        _compatibility_issues(identity, supported, capabilities),
-    )
-    advisory_issues = evaluate_advisories(compiled)
+    with timing.stage(ValidationStage.SEMANTIC):
+        semantic = StageResult(ValidationStage.SEMANTIC, StageState.COMPLETED, validate_semantics(compiled))
+    with timing.stage(ValidationStage.COMPATIBILITY):
+        identity = context.compatibility_identity or current_compatibility_identity(
+            compiled.report.resolved_config_schema
+        )
+        supported = context.supported_compatibility or default_supported_compatibility()
+        capabilities = analyze_capabilities(context.capability_views, context.capability_needs)
+        compatibility = StageResult(
+            ValidationStage.COMPATIBILITY,
+            StageState.COMPLETED,
+            _compatibility_issues(identity, supported, capabilities),
+        )
+    # The advisory evaluator computes both advisory and deprecation issues in a single pass.
+    with timing.stage("advisory_and_deprecation"):
+        advisory_issues = evaluate_advisories(compiled)
     deprecation = StageResult(
         ValidationStage.DEPRECATION,
         StageState.COMPLETED,
@@ -991,6 +1035,7 @@ async def _typed_stages(
         semantic=semantic,
         compatibility=compatibility,
         deadline=deadline,
+        timing=timing,
     )
     return (parse, schema, semantic, compatibility, deprecation, advisory, preflight)
 
@@ -1001,6 +1046,7 @@ async def _preflight_stage(
     semantic: StageResult,
     compatibility: StageResult,
     deadline: float,
+    timing: ValidationTiming,
 ) -> StageResult:
     if not context.preflight_enabled:
         return StageResult(
@@ -1014,17 +1060,16 @@ async def _preflight_stage(
             StageState.SKIPPED,
             skipped_reason="Candidate semantic or compatibility validation failed.",
         )
-    probe_results = await run_preflight(
-        context.preflight_probes,
-        executor=context.preflight_executor,
-        deadline=deadline,
-    )
-    return StageResult(
-        ValidationStage.PREFLIGHT,
-        StageState.COMPLETED,
-        _preflight_issues(probe_results),
-        preflight_results=probe_results,
-    )
+    with timing.stage(ValidationStage.PREFLIGHT):
+        probe_results = await run_preflight(
+            context.preflight_probes, executor=context.preflight_executor, deadline=deadline
+        )
+        return StageResult(
+            ValidationStage.PREFLIGHT,
+            StageState.COMPLETED,
+            _preflight_issues(probe_results),
+            preflight_results=probe_results,
+        )
 
 
 def _validator_stamp(

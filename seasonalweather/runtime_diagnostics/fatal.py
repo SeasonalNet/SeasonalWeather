@@ -10,13 +10,16 @@ import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 from seasonalweather.diagnostics.bindings import RUNTIME_CODES
 
 from .evidence import capture_exception
 from .models import CorrelationContext, PromotionReason
 from .redaction import redact_text
+
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
 
 MAX_EMERGENCY_BYTES = 16_384
 MAX_SECONDARY_FAILURES = 4
@@ -179,6 +182,13 @@ class FatalBoundary:
     service: FatalDiagnosticService | None
     context: CorrelationContext
     secondary_failures: SecondaryFailureLedger = field(default_factory=SecondaryFailureLedger)
+    metrics: MetricsRegistry | None = None
+
+    def _observe(self, outcome: str) -> None:
+        with suppress(BaseException):
+            from seasonalweather.observability.lifecycle_metrics import record_diagnostic
+
+            record_diagnostic(self.metrics, "fatal", RUNTIME_CODES["fatal_controller"], outcome)
 
     def report(self, exc: BaseException) -> None:
         secondary = list(self.secondary_failures.snapshot())
@@ -203,13 +213,17 @@ class FatalBoundary:
                 try:
                     self.service.promote(instance)
                 except BaseException as persistence_error:
+                    self._observe("persistence_failed")
                     secondary.append(
                         _secondary_failure(
                             "fatal_diagnostic_persistence_failed",
                             persistence_error,
                         )
                     )
+            else:
+                self._observe("no_store")
         except BaseException as reporting_error:
+            self._observe("build_failed")
             secondary.append(_secondary_failure("fatal_diagnostic_build_failed", reporting_error))
         try:
             flush_result = flush_logs()
@@ -223,6 +237,8 @@ class FatalBoundary:
         except BaseException:
             with suppress(BaseException):
                 os.write(2, b"fatal[unavailable]: emergency rendering failed\n")
+            self._observe("render_failed")
+        self._observe("reported")
 
     def run(self, callback: Callable[[], T]) -> T:
         enable_faulthandler()

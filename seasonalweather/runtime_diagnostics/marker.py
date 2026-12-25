@@ -12,16 +12,20 @@ from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from seasonalweather import __version__
 from seasonalweather.database.core import SeasonalDatabase
 from seasonalweather.database.persistence import ProcessMarkerRepository
 from seasonalweather.diagnostics.bindings import RUNTIME_CODES
+from seasonalweather.observability.lifecycle_metrics import metrics_or_default
 
 from .models import CorrelationContext, DiagnosticRole, PromotionReason, timestamp
 from .redaction import redact_text
 from .service import RuntimeDiagnosticService
+
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
 
 MARKER_SCHEMA_VERSION = 1
 MAX_MARKER_BYTES = 4096
@@ -108,8 +112,11 @@ class PriorControllerEvidence:
 
 
 class ProcessMarkerStore:
-    def __init__(self, state_root: Path, database: SeasonalDatabase | None = None) -> None:
+    def __init__(
+        self, state_root: Path, database: SeasonalDatabase | None = None, *, metrics: MetricsRegistry | None = None
+    ) -> None:
         self.state_root = state_root
+        self.metrics = metrics
         self._repository = ProcessMarkerRepository(database) if database is not None else None
         self.current_path = state_root / "controller-runtime.json"
         self.pending_path = state_root / "controller-runtime.previous.json"
@@ -132,10 +139,20 @@ class ProcessMarkerStore:
             self._store_current(marker.to_dict())
             self._retire_legacy_files()
             self._instance_id = marker.instance_id
+            self._observe_prior(prior)
             return prior
         except BaseException:
             self._release_lifetime_lock()
             raise
+
+    def _observe_prior(self, prior: dict[str, Any] | None) -> None:
+        if prior is None:
+            return
+        stage = prior["lifecycle_stage"]
+        if stage in MARKER_STAGES:
+            _ = metrics_or_default(self.metrics).safe_inc(
+                "seasonalweather_lifecycle_prior_unclean_total", labels={"stage": stage}
+            )
 
     def update_stage(self, stage: str) -> None:
         if self._instance_id is None:

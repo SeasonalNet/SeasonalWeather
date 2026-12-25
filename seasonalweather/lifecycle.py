@@ -13,7 +13,12 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import partial
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
+
+from .observability.lifecycle_metrics import metrics_or_default, record_lifecycle_duration
+
+if TYPE_CHECKING:
+    from .observability.metrics import MetricsRegistry
 
 log = logging.getLogger("seasonalweather.lifecycle")
 
@@ -156,7 +161,10 @@ class Lifecycle:
         timeouts: LifecycleTimeouts | None = None,
         *,
         transition_callback: TransitionCallback | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
+        self.metrics = metrics
+        self._drain_started: float | None = None
         self.timeouts = timeouts or LifecycleTimeouts()
         self.timeouts.validate()
         self.transition_callback = transition_callback
@@ -208,7 +216,8 @@ class Lifecycle:
             return
         if target not in _ALLOWED_TRANSITIONS[self._state]:
             raise LifecycleTransitionError(f"invalid lifecycle transition {self._state.value} -> {target.value}")
-        self._state = target
+        previous, self._state = self._state, target
+        self._record_transition(previous, target)
         if self.transition_callback is not None:
             self.transition_callback(target)
         if target is LifecycleState.RUNNING:
@@ -220,6 +229,24 @@ class Lifecycle:
         elif target is LifecycleState.FAILED:
             log.error("lifecycle_event=service_failed state=failed")
         self._notify_state_change()
+
+    def _record_transition(self, previous: LifecycleState, target: LifecycleState) -> None:
+        _ = metrics_or_default(self.metrics).safe_inc(
+            "seasonalweather_lifecycle_transitions_total", labels={"from_state": previous, "to_state": target}
+        )
+        if target is LifecycleState.DRAINING:
+            self._drain_started = time.monotonic()
+        elif previous is LifecycleState.DRAINING:
+            outcome = "failed" if target is LifecycleState.FAILED else "forced" if self.force_requested else "completed"
+            self.finish_drain(outcome)
+
+    def finish_drain(self, outcome: str) -> None:
+        started, self._drain_started = self._drain_started, None
+        if started is not None:
+            record_lifecycle_duration(self.metrics, "controller", "drain", outcome, started)
+
+    def observe_shutdown(self, started: float, outcome: str) -> None:
+        record_lifecycle_duration(self.metrics, "controller", "shutdown", outcome, started)
 
     def mark_running(self, *, startup_complete: bool = True) -> None:
         self.transition(LifecycleState.RUNNING)

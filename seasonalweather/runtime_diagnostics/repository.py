@@ -8,9 +8,10 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from seasonalweather.database import SeasonalDatabase
+from seasonalweather.observability.lifecycle_metrics import record_diagnostic
 
 from .fingerprint import Fingerprint
 from .models import (
@@ -23,6 +24,9 @@ from .models import (
     timestamp,
 )
 from .redaction import redact_text
+
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
 
 OCCURRENCE_REPOSITORY_SCHEMA_VERSION = 1
 MAX_TRANSITIONS_PER_OCCURRENCE = 64
@@ -42,8 +46,9 @@ class RecordResult:
 
 
 class OccurrenceRepository:
-    def __init__(self, database: SeasonalDatabase) -> None:
+    def __init__(self, database: SeasonalDatabase, *, metrics: MetricsRegistry | None = None) -> None:
         self.database = database
+        self.metrics = metrics
 
     def initialize(self) -> None:
         with self.database.transaction() as conn:
@@ -244,7 +249,11 @@ class OccurrenceRepository:
                 (observed, bounded_reason, evidence_json, occurrence_id),
             )
             self._transition(conn, occurrence_id, "resolved", observed, bounded_evidence | {"reason": bounded_reason})
-            return _record(self._row_by_id(conn, occurrence_id))
+            result = _record(self._row_by_id(conn, occurrence_id))
+        record_diagnostic(
+            self.metrics, "resolution", result.code, "resolved", severity=result.latest_instance.get("severity")
+        )
+        return result
 
     def transitions(
         self,

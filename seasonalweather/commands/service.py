@@ -9,11 +9,12 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from ..database.commands import CommandRepository
 from ..database.core import SeasonalDatabase
-from ..lifecycle import Lifecycle, WorkClass
+from ..lifecycle import AdmissionClosedError, Lifecycle, WorkClass
+from ..observability.job_metrics import count_job_metric, observe_job_metric
 from .contracts import (
     CommandAuditContext,
     CommandError,
@@ -28,6 +29,9 @@ from .contracts import (
     request_command_cancellation,
     transition_command,
 )
+
+if TYPE_CHECKING:
+    from ..observability.metrics import MetricsRegistry
 
 
 class IdempotencyConflictError(Exception):
@@ -110,7 +114,9 @@ class CommandStore:
         lifecycle: Lifecycle | None = None,
         *,
         clock: Any = utc_now,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
+        self._metrics = metrics
         self._broker = broker or EventBroker()
         self._lock = asyncio.Lock()
         self._commands_by_id: dict[str, CommandRecord] = {}
@@ -217,6 +223,22 @@ class CommandStore:
             raise CommandNotFoundError(command_id)
         return record
 
+    def _prepare_admission(self, command_type: str, payload: dict[str, Any]) -> tuple[CommandType, str]:
+        typed_command = None
+        try:
+            if self._lifecycle is not None:
+                self._lifecycle.require(WorkClass.COMMAND)
+            typed_command = CommandType(command_type)
+            return typed_command, self._payload_hash(payload)
+        except AdmissionClosedError:
+            count_job_metric(self._metrics, "command_admission_total", command_type="other", disposition="closed")
+            raise
+        except (TypeError, ValueError):
+            count_job_metric(
+                self._metrics, "command_admission_total", command_type=typed_command or "other", disposition="invalid"
+            )
+            raise
+
     async def create_or_replay(
         self,
         *,
@@ -228,10 +250,7 @@ class CommandStore:
         request_id: str | None = None,
         correlation_id: str | None = None,
     ) -> tuple[CommandRecord, bool]:
-        if self._lifecycle is not None:
-            self._lifecycle.require(WorkClass.COMMAND)
-        typed_command = CommandType(command_type)
-        payload_hash = self._payload_hash(payload)
+        typed_command, payload_hash = self._prepare_admission(command_type, payload)
         async with self._lock:
             existing_id = self._commands_by_idempotency_key.get(idempotency_key)
             existing: CommandRecord | None = None
@@ -246,12 +265,18 @@ class CommandStore:
 
             if existing is not None:
                 if existing.payload_hash != payload_hash or existing.command_type is not typed_command:
+                    count_job_metric(
+                        self._metrics, "command_admission_total", command_type=typed_command, disposition="conflict"
+                    )
                     raise IdempotencyConflictError("idempotency key was reused with a different request")
                 existing = CommandRecord.model_validate(
                     existing.model_dump() | {"idempotent_replay_count": existing.idempotent_replay_count + 1}
                 )
                 self._commands_by_id[existing.command_id] = existing
                 self._persist_record(existing)
+                count_job_metric(
+                    self._metrics, "command_admission_total", command_type=typed_command, disposition="replayed"
+                )
                 await self._broker.publish(
                     "command.replayed",
                     {
@@ -280,6 +305,9 @@ class CommandStore:
             self._commands_by_id[record.command_id] = record
             self._commands_by_idempotency_key[idempotency_key] = record.command_id
             self._persist_record(record, insert=True)
+            count_job_metric(
+                self._metrics, "command_admission_total", command_type=typed_command, disposition="accepted"
+            )
 
         await self._broker.publish(
             "command.accepted",
@@ -424,6 +452,27 @@ class CommandStore:
                 return
             after = next_cursor
 
+    def _observe_transition(self, previous: CommandRecord, record: CommandRecord) -> None:
+        if previous.status is record.status:
+            return
+        command_type, status = record.command_type, record.status
+        count_job_metric(self._metrics, "command_transitions_total", command_type=command_type, status=status)
+        if status is CommandStatus.RUNNING and record.started_at is not None:
+            observe_job_metric(
+                self._metrics,
+                "command_wait_seconds",
+                (record.started_at - record.accepted_at).total_seconds(),
+                command_type=command_type,
+            )
+        if record.finished_at is not None and previous.started_at is not None:
+            observe_job_metric(
+                self._metrics,
+                "command_execution_seconds",
+                (record.finished_at - previous.started_at).total_seconds(),
+                command_type=command_type,
+                status=status,
+            )
+
     async def _transition(
         self,
         command_id: str,
@@ -451,6 +500,7 @@ class CommandStore:
                 # success persistence fails before the database update wins.
                 self._commands_by_id[command_id] = previous
                 raise
+            self._observe_transition(previous, record)
         await self._broker.publish(
             f"command.{target.value}",
             {
@@ -505,6 +555,7 @@ class CommandStore:
             except Exception:
                 self._commands_by_id[command_id] = previous
                 raise
+            self._observe_transition(previous, record)
         await self._broker.publish(
             "command.succeeded",
             {
@@ -523,9 +574,17 @@ class CommandStore:
         await self._acquire_publication_gate(gate, command_id)
         try:
             async with self._lock:
-                record = request_command_cancellation(await self._find(command_id), at=self._clock())
+                previous = await self._find(command_id)
+                record = request_command_cancellation(previous, at=self._clock())
                 self._commands_by_id[command_id] = record
                 self._persist_record(record)
+                if previous.cancel_requested_at is None:
+                    count_job_metric(
+                        self._metrics,
+                        "command_transitions_total",
+                        command_type=record.command_type,
+                        status="cancellation_requested",
+                    )
         finally:
             self.finish_publication(command_id)
         await self._broker.publish(

@@ -444,6 +444,7 @@ def create_app(
     diagnostic_service: RuntimeDiagnosticService | None = None,
     build_info: BuildInfo | None = None,
     metrics: MetricsRegistry | None = None,
+    collect_metrics: Callable[[], Awaitable[None]] | None = None,
     instance_id: str | None = None,
     swwp_manager: LiveWorkerSessionManager | None = None,
     swwp_session_factory: Callable[[WorkerSocket], LiveWorkerSession] | None = None,
@@ -706,6 +707,8 @@ def create_app(
         include_in_schema=False,
     )
     async def metrics_endpoint() -> PlainTextResponse:
+        if collect_metrics is not None:
+            await collect_metrics()
         return PlainTextResponse(
             metrics_registry.render(),
             media_type="text/plain; version=0.0.4",

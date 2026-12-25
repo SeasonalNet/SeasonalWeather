@@ -7,7 +7,7 @@ import re
 import sqlite3
 import uuid
 from collections.abc import Iterable
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from ..jobs.contracts import (
     TERMINAL_JOB_STATUSES,
@@ -24,9 +24,11 @@ from ..jobs.policies import (
     ExecutorClass,
     FailureCategory,
     JobPriority,
+    JobType,
     QueueClass,
 )
 from ..jobs.registry import policy_for
+from ..observability.job_metrics import PREFIX, count_job_metric, observe_job_metric
 from .core import JobDatabase
 from .models import (
     AdmissionDisposition,
@@ -40,6 +42,10 @@ from .models import (
     ResultCommitReceipt,
     StaleJobMutationError,
 )
+
+if TYPE_CHECKING:
+    from ..observability.metrics import MetricsRegistry
+
 
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
 _SECRET_KEYS = {
@@ -162,8 +168,10 @@ class JobRepository:
         progress_retention: int = 100,
         event_retention: int = 500,
         controller_id: str | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self.database = database
+        self.metrics = metrics
         self.payload_max_bytes = int(payload_max_bytes)
         self.result_max_bytes = int(result_max_bytes)
         self.progress_retention = int(progress_retention)
@@ -208,13 +216,15 @@ class JobRepository:
         now = _iso(at)
         with self.database.transaction() as conn:
             existing = self._active_dedupe(conn, job)
-            if existing is not None:
-                decision = self._dedupe(conn, existing, job, payload_json, now)
-                if decision is not None:
-                    return decision
-            self._insert_job(conn, job, payload_json)
-            self._event(conn, job.job_id, "admitted", now)
-        return DurableAdmission(AdmissionDisposition.CREATED, job)
+            decision = self._dedupe(conn, existing, job, payload_json, now) if existing is not None else None
+            if decision is None:
+                self._insert_job(conn, job, payload_json)
+                self._event(conn, job.job_id, "admitted", now)
+                decision = DurableAdmission(AdmissionDisposition.CREATED, job)
+        count_job_metric(self.metrics, "job_admission_total", job_type=job.job_type, disposition=decision.disposition)
+        if decision.disposition is AdmissionDisposition.SUPERSEDED:
+            self._observe_transition(job.job_type, JobStatus.SUPERSEDED, cause="coalesced")
+        return decision
 
     def acquire_next(
         self,
@@ -323,6 +333,11 @@ class JobRepository:
                 (job.job_id,),
             ).fetchone()
         leased = self._job(leased_row)
+        count_job_metric(self.metrics, "job_lease_total", job_type=job.job_type, action="acquired")
+        queued_at = job.not_before if job.attempt else job.created_at
+        observe_job_metric(
+            self.metrics, "job_queue_wait_seconds", (now - queued_at).total_seconds(), job_type=job.job_type
+        )
         return JobAssignment(
             job=leased,
             lease_id=lease_id,
@@ -392,6 +407,7 @@ class JobRepository:
                 "acknowledged",
                 _iso(at),
             )
+        count_job_metric(self.metrics, "job_lease_total", job_type=started.job_type, action="acknowledged")
         return started
 
     def reject_unacknowledged(
@@ -416,12 +432,14 @@ class JobRepository:
             )
             if row["status"] != JobStatus.LEASED.value:
                 raise StaleJobMutationError("only an unacknowledged lease may be rejected")
-            self._release_unacknowledged(conn, row, now_iso)
+            status = self._release_unacknowledged(conn, row, now_iso)
             updated = conn.execute(
                 "SELECT * FROM jobs WHERE job_id = ?",
                 (job_id,),
             ).fetchone()
-        return self._job(updated)
+        job = self._job(updated)
+        self._observe_recovery(row, "assignment_rejected", now_iso, status)
+        return job
 
     def renew(
         self,
@@ -486,7 +504,9 @@ class JobRepository:
             )
             updated = dict(row)
             updated["lease_expires_at"] = _iso(expires)
-        return self._job(updated)
+        job = self._job(updated)
+        count_job_metric(self.metrics, "job_lease_total", job_type=job.job_type, action="renewed")
+        return job
 
     def append_progress(
         self,
@@ -585,7 +605,12 @@ class JobRepository:
                 "SELECT * FROM jobs WHERE job_id = ?",
                 (job_id,),
             ).fetchone()
-        return self._job(updated)
+        cancelled = self._job(updated)
+        if not job.cancel_requested:
+            self._observe_transition(job.job_type, "cancellation_requested", cause="requested")
+        if job.status is not cancelled.status:
+            self._observe_transition(job.job_type, cancelled.status, cause="requested")
+        return cancelled
 
     def record_outcome(
         self,
@@ -618,18 +643,8 @@ class JobRepository:
                 (job_id,),
             ).fetchone()
             if committed is not None:
-                return self._replayed_commit(
-                    committed,
-                    outcome=outcome,
-                    result_hash=result_hash,
-                )
-            row = self._current_lease(
-                conn,
-                job_id,
-                lease_id,
-                attempt_id,
-                owner,
-            )
+                return self._observe_replayed_commit(committed, stored_job.job_type, outcome, result_hash)
+            row = self._result_lease(conn, stored_job.job_type, job_id, lease_id, attempt_id, owner)
             job = self._job(row)
             self._validate_outcome_fences(job, row, outcome=outcome, at=at)
             resolved = resolve_attempt(
@@ -658,16 +673,54 @@ class JobRepository:
                 result_hash=result_hash,
                 error_json=error_json,
             )
-            if outcome is AttemptOutcome.SUCCEEDED:
-                return self._commit_result(
-                    conn,
-                    job=job,
-                    lease_id=lease_id,
-                    at=at,
-                    result_json=result_json,
-                    result_hash=result_hash,
+            receipt = (
+                self._commit_result(
+                    conn, job=job, lease_id=lease_id, at=at, result_json=result_json, result_hash=result_hash
                 )
-        return resolved
+                if outcome is AttemptOutcome.SUCCEEDED
+                else None
+            )
+        count_job_metric(self.metrics, "job_lease_total", job_type=job.job_type, action="released")
+        if job.started_at is not None:
+            self._observe_execution(job.job_type, job.started_at, at, outcome)
+        self._observe_transition(
+            job.job_type, resolved.status, cause="retry" if resolved.status is JobStatus.PENDING else outcome
+        )
+        self._observe_result_fence(job.job_type, "committed" if receipt is not None else "resolved")
+        return receipt if receipt is not None else resolved
+
+    def _observe_result_fence(self, job_type: JobType, decision: str) -> None:
+        count_job_metric(self.metrics, "job_result_fences_total", job_type=job_type, decision=decision)
+
+    def _result_lease(
+        self,
+        conn: sqlite3.Connection,
+        job_type: JobType,
+        job_id: str,
+        lease_id: str,
+        attempt_id: str,
+        owner: str,
+    ) -> sqlite3.Row:
+        try:
+            return self._current_lease(conn, job_id, lease_id, attempt_id, owner)
+        except StaleJobMutationError:
+            self._observe_result_fence(job_type, "stale_lease")
+            raise
+
+    def _observe_replayed_commit(
+        self,
+        committed: sqlite3.Row,
+        job_type: JobType,
+        outcome: AttemptOutcome,
+        result_hash: str | None,
+    ) -> ResultCommitReceipt:
+        try:
+            receipt = self._replayed_commit(committed, outcome=outcome, result_hash=result_hash)
+        except JobStoreConflictError:
+            self._observe_result_fence(job_type, "conflict")
+            raise
+        self._observe_result_fence(job_type, "replayed")
+        return receipt
 
     def _validated_result(
         self,
@@ -706,8 +759,8 @@ class JobRepository:
             True,
         )
 
-    @staticmethod
     def _validate_outcome_fences(
+        self,
         job: JobRecord,
         row: sqlite3.Row,
         *,
@@ -715,8 +768,10 @@ class JobRepository:
         at: dt.datetime,
     ) -> None:
         if at >= job.deadline_at or _required_time(row["lease_expires_at"]) <= at:
+            self._observe_result_fence(job.job_type, "deadline" if at >= job.deadline_at else "lease_expired")
             raise StaleJobMutationError("result arrived after its lease or deadline")
         if job.cancel_requested and outcome is AttemptOutcome.SUCCEEDED:
+            self._observe_result_fence(job.job_type, "cancel_requested")
             raise StaleJobMutationError("cancel-requested work cannot commit a successful result")
 
     def _serialized_error(self, resolved: JobRecord) -> str | None:
@@ -866,6 +921,7 @@ class JobRepository:
             "uncertain_attempts": 0,
             "command_sync_pending": 0,
         }
+        recovered = []
         with self.database.transaction() as conn:
             rows = conn.execute(
                 """
@@ -892,10 +948,14 @@ class JobRepository:
                 counts["inspected"] += 1
                 changed = self._reconcile_one(conn, row, now_iso)
                 if changed is not None:
-                    counts[changed] += 1
+                    cause, status = changed
+                    counts[cause] += 1
+                    recovered.append((row, cause, status))
             counts["command_sync_pending"] = int(
                 conn.execute("SELECT COUNT(*) FROM jobs WHERE command_sync_pending = 1").fetchone()[0]
             )
+        for row, cause, status in recovered:
+            self._observe_recovery(row, cause, now_iso, status)
         return ReconciliationSummary(**counts)
 
     def _reconcile_one(
@@ -903,7 +963,7 @@ class JobRepository:
         conn: sqlite3.Connection,
         row: sqlite3.Row,
         now_iso: str,
-    ) -> str | None:
+    ) -> tuple[str, str] | None:
         if row["deadline_at"] <= now_iso:
             self._reconcile_terminal(
                 conn,
@@ -913,7 +973,7 @@ class JobRepository:
                 event="deadline_expired",
                 at=now_iso,
             )
-            return "expired_deadlines"
+            return "expired_deadlines", "expired"
         if row["status"] == "pending" and row["cancel_requested"]:
             self._reconcile_terminal(
                 conn,
@@ -923,10 +983,9 @@ class JobRepository:
                 event="pending_cancelled",
                 at=now_iso,
             )
-            return "cancelled_pending"
+            return "cancelled_pending", "cancelled"
         if row["status"] == "leased":
-            self._release_unacknowledged(conn, row, now_iso)
-            return "released_unacknowledged"
+            return "released_unacknowledged", self._release_unacknowledged(conn, row, now_iso)
         if row["status"] == "running":
             self._reconcile_terminal(
                 conn,
@@ -941,7 +1000,7 @@ class JobRepository:
                     message="Expired running attempt requires controller revalidation.",
                 ),
             )
-            return "uncertain_attempts"
+            return "uncertain_attempts", "failed"
         return None
 
     def reconcile_for_shutdown(
@@ -955,6 +1014,7 @@ class JobRepository:
         released = 0
         uncertain = 0
         inspected = 0
+        recovered = []
         with self.database.transaction() as conn:
             rows = conn.execute(
                 """
@@ -966,7 +1026,7 @@ class JobRepository:
             for row in rows:
                 inspected += 1
                 if row["status"] == "leased":
-                    self._release_unacknowledged(conn, row, now_iso)
+                    status = self._release_unacknowledged(conn, row, now_iso)
                     released += 1
                 else:
                     self._reconcile_terminal(
@@ -982,8 +1042,12 @@ class JobRepository:
                             message="Shutdown interrupted an attempt; controller revalidation is required.",
                         ),
                     )
+                    status = "failed"
                     uncertain += 1
+                recovered.append((row, status))
             command_sync = int(conn.execute("SELECT COUNT(*) FROM jobs WHERE command_sync_pending = 1").fetchone()[0])
+        for row, status in recovered:
+            self._observe_recovery(row, "shutdown", now_iso, status)
         return ReconciliationSummary(
             inspected=inspected,
             released_unacknowledged=released,
@@ -1012,6 +1076,30 @@ class JobRepository:
                 (job_id, expected_status.value),
             )
             self._changed(cursor, "command aggregation synchronization was stale")
+
+    def observe_pending_queues(self, *, now: dt.datetime) -> None:
+        """Refresh scrape-time gauges from one authoritative SQLite snapshot."""
+        if self.metrics is None:
+            return
+        with self.database.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT queue, COUNT(CASE WHEN status = 'pending' THEN 1 END) AS depth,
+                       MIN(CASE WHEN status = 'pending' THEN created_at END) AS oldest,
+                       COUNT(CASE WHEN status IN ('leased', 'running') THEN 1 END) AS active
+                  FROM jobs WHERE status IN ('pending', 'leased', 'running') GROUP BY queue
+                """
+            ).fetchall()
+        by_queue = {row["queue"]: row for row in rows}
+        for queue in QueueClass:
+            row = by_queue.get(queue.value)
+            depth = 0 if row is None else int(row["depth"])
+            age = max(0.0, (now - _required_time(row["oldest"])).total_seconds()) if row and row["oldest"] else 0.0
+            active = 0 if row is None else int(row["active"])
+            labels = {"queue": queue.value}
+            _ = self.metrics.safe_set(PREFIX + "job_queue_depth", depth, labels=labels)
+            _ = self.metrics.safe_set(PREFIX + "job_queue_oldest_pending_age_seconds", age, labels=labels)
+            _ = self.metrics.safe_set(PREFIX + "job_active_leases", active, labels=labels)
 
     def health(self, *, now: dt.datetime, admission_open: bool) -> RepositoryHealth:
         settings = self.database.settings()
@@ -1317,12 +1405,42 @@ class JobRepository:
             (job_id, job_id, self.event_retention),
         )
 
+    def _observe_transition(self, job_type: JobType, status: str, *, cause: str) -> None:
+        count_job_metric(self.metrics, "job_transitions_total", job_type=job_type, status=status, cause=cause)
+
+    def _observe_recovery(self, row: sqlite3.Row, cause: str, now: str, status: str) -> None:
+        if self.metrics is None:
+            return
+        try:
+            job_type = JobType(row["job_type"])
+        except ValueError:
+            return
+        self._observe_transition(job_type, status, cause=cause)
+        if row["status"] in {"leased", "running"}:
+            count_job_metric(self.metrics, "job_lease_total", job_type=job_type, action=cause)
+        if row["status"] == "running" and row["started_at"] is not None:
+            self._observe_execution(
+                job_type,
+                _required_time(row["started_at"]),
+                _required_time(now),
+                "timed_out" if status == "expired" else "lost",
+            )
+
+    def _observe_execution(self, job_type: JobType, started: dt.datetime, at: dt.datetime, outcome: str) -> None:
+        observe_job_metric(
+            self.metrics,
+            "job_execution_seconds",
+            (at - started).total_seconds(),
+            job_type=job_type,
+            outcome=outcome,
+        )
+
     def _release_unacknowledged(
         self,
         conn: sqlite3.Connection,
         row: sqlite3.Row,
         at: str,
-    ) -> None:
+    ) -> str:
         exhausted = int(row["attempt"]) >= int(row["max_attempts"])
         status = "failed" if exhausted or row["cancel_requested"] else "pending"
         error = (
@@ -1372,6 +1490,7 @@ class JobRepository:
             "ack_timeout",
             at,
         )
+        return status
 
     def _reconcile_terminal(
         self,

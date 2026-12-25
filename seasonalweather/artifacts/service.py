@@ -7,7 +7,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ..job_store.models import ArtifactPublicationReceipt
 from ..jobs.contracts import JobStatus
@@ -17,6 +17,9 @@ from .media import WavPolicy, validate_wav
 from .models import ArtifactClass, ArtifactResult, MediaMetadata
 from .promotion import PromotionService
 from .staging import StagingService
+
+if TYPE_CHECKING:
+    from ..observability.metrics import MetricsRegistry
 
 
 class AcceptanceState(StrEnum):
@@ -66,10 +69,12 @@ class ArtifactService:
         required_targets: tuple[str, ...] = (),
         activity_context: Callable[[], AbstractContextManager[None]] | None = None,
         wav_policy: WavPolicy | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self._staging, self._promotion, self._journal, self._clock = staging, promotion, journal, clock
         self._closed = False
         self._last_reason = "none"
+        self._metrics = metrics
         self._admission_check = admission_check
         self._failure_injector = failure_injector
         self._activity_context = activity_context
@@ -136,7 +141,7 @@ class ArtifactService:
         replay = self._committed_duplicate(result, prior, target_key)
         if replay is not None:
             return replay
-        self._require_current(result, fence)
+        self._require_current(result, fence, "admission")
         if prior is not None:
             return self._resume(result, fence, prior, target_key, commit_result)
         claim = self._staging.claim(result.artifact)
@@ -150,7 +155,7 @@ class ArtifactService:
         metadata["replay_policy"] = fence.replay_policy.value
         now = self._clock()
         self._admission_check()
-        if not self._is_current(result, fence):
+        if self._fence_decision(result, fence, "prepare") is not FenceDecision.CURRENT:
             claim.path.unlink(missing_ok=True)
             raise ValueError("artifact result was superseded before preparation")
         prior_active = self._promotion.active_identity(target_key)
@@ -169,7 +174,7 @@ class ArtifactService:
         if hash_file(blob, maximum_bytes=self._staging.maximum_bytes) != claim.identity:
             raise RuntimeError("controller blob identity changed after insertion")
         self._admission_check()
-        if not self._is_current(result, fence):
+        if self._fence_decision(result, fence, "promote") is not FenceDecision.CURRENT:
             self._record(result, claim.identity, target_key, "superseded", metadata)
             raise ValueError("artifact result was superseded before promotion")
         promotion = self._promotion.promote(
@@ -234,11 +239,16 @@ class ArtifactService:
         self._validate_duplicate(result, prior, target_key)
         return self._replay_receipt(prior)
 
-    def _is_current(self, result: ArtifactResult, fence: ExpectedResultFence) -> bool:
-        return evaluate_fence(result, fence, now=self._clock()) is FenceDecision.CURRENT
-
-    def _require_current(self, result: ArtifactResult, fence: ExpectedResultFence) -> None:
+    def _fence_decision(self, result: ArtifactResult, fence: ExpectedResultFence, stage: str) -> FenceDecision:
         decision = evaluate_fence(result, fence, now=self._clock())
+        if self._metrics is not None and decision is not FenceDecision.CURRENT:
+            _ = self._metrics.safe_inc(
+                "seasonalweather_artifact_result_rejections_total", labels={"stage": stage, "reason": decision.value}
+            )
+        return decision
+
+    def _require_current(self, result: ArtifactResult, fence: ExpectedResultFence, stage: str) -> None:
+        decision = self._fence_decision(result, fence, stage)
         if decision is not FenceDecision.CURRENT:
             self._last_reason = decision.value
             raise ValueError(f"artifact result rejected: {decision.value}")
@@ -296,7 +306,7 @@ class ArtifactService:
 
     def _authorize_promotion(self, result: ArtifactResult, fence: ExpectedResultFence) -> None:
         self._admission_check()
-        self._require_current(result, fence)
+        self._require_current(result, fence, "publish")
 
     def _validate_duplicate(
         self,

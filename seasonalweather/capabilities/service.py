@@ -5,11 +5,13 @@ from __future__ import annotations
 import datetime as dt
 import threading
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from ..job_store.models import ResultCommitReceipt
 from ..jobs.contracts import JobRecord
 from ..jobs.policies import ExecutorClass, JobType, QueueClass
 from ..jobs.registry import policy_for
+from ..observability.worker_metrics import worker_event
 from ..swwp.adapter import JobStoreSwwpAdapter
 from ..swwp.messages import (
     JobAssignmentPayload,
@@ -23,8 +25,11 @@ from ..swwp.messages import (
 from .manifest import CapabilityManifest, CapabilityUpdate, EpochDisposition
 from .models import CapabilityRecord
 from .probes import CapabilityProbe, ProbeMode, ProbeReason
-from .qualification import QualificationResult, qualify
+from .qualification import QualificationReason, QualificationResult, qualify
 from .registry import CapabilityRegistry, WorkerCapabilitySnapshot
+
+if TYPE_CHECKING:
+    from ..observability.metrics import MetricsRegistry
 
 
 def declared_capability_names() -> frozenset[str]:
@@ -42,6 +47,7 @@ class CapabilitySchedulerService:
         clock: Callable[[], dt.datetime],
         id_factory: Callable[[str], str],
         probe_timeout_seconds: int = 15,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         if not 1 <= probe_timeout_seconds <= 300:
             raise ValueError("probe timeout is out of bounds")
@@ -50,6 +56,7 @@ class CapabilitySchedulerService:
         self.clock = clock
         self.id_factory = id_factory
         self.probe_timeout_seconds = probe_timeout_seconds
+        self._metrics = metrics
         self._reservation_by_lease: dict[tuple[str, str, str, int], str] = {}
         self._worker_by_lease: dict[tuple[str, str, str, int], str] = {}
         self._outbound_probes: dict[str, list[CapabilityProbe]] = {}
@@ -101,6 +108,7 @@ class CapabilitySchedulerService:
             update=update,
             now=self.clock(),
         )
+        worker_event(self._metrics, "capability_manifest_events", operation="update", result=disposition.value)
         if disposition in {EpochDisposition.CONFLICT, EpochDisposition.GAP}:
             reason = ProbeReason.DIGEST_MISMATCH if disposition is EpochDisposition.CONFLICT else ProbeReason.EPOCH_GAP
             self.request_probe(worker_id, mode=ProbeMode.FULL, reason=reason)
@@ -123,6 +131,7 @@ class CapabilitySchedulerService:
             digest=digest,
             now=self.clock(),
         )
+        worker_event(self._metrics, "capability_manifest_events", operation="heartbeat", result=disposition.value)
         if disposition in {
             EpochDisposition.CONFLICT,
             EpochDisposition.GAP,
@@ -152,6 +161,7 @@ class CapabilitySchedulerService:
             now=self.clock(),
         )
         if not match.accepted or match.probe is None:
+            worker_event(self._metrics, "capability_probes", mode="unknown", result="unmatched_report")
             raise ValueError(match.reason)
         probe = match.probe
         names = tuple(record.name for record in records)
@@ -162,19 +172,22 @@ class CapabilitySchedulerService:
                 records=records,
                 digest=full_digest,
             )
-            return self.registry.apply_full_report(
+            disposition = self.registry.apply_full_report(
                 worker_id,
                 session_id=session_id,
                 worker_instance_id=worker_instance_id,
                 manifest=manifest,
                 now=self.clock(),
             )
+            return self._record_report(probe.mode, disposition)
         if names != probe.target_names:
+            worker_event(self._metrics, "capability_probes", mode=probe.mode.value, result="target_mismatch")
             raise ValueError("targeted report does not match probe targets")
         current = self.registry.snapshot(worker_id, self.clock())
         if current is None or not current.trusted:
+            worker_event(self._metrics, "capability_probes", mode=probe.mode.value, result="untrusted_baseline")
             raise ValueError("targeted report cannot restore an untrusted baseline")
-        return self.registry.apply_update(
+        disposition = self.registry.apply_update(
             worker_id,
             session_id=session_id,
             worker_instance_id=worker_instance_id,
@@ -187,6 +200,12 @@ class CapabilitySchedulerService:
             ),
             now=self.clock(),
         )
+        return self._record_report(probe.mode, disposition)
+
+    def _record_report(self, mode: ProbeMode, disposition: EpochDisposition) -> EpochDisposition:
+        worker_event(self._metrics, "capability_probes", mode=mode.value, result=disposition.value)
+        worker_event(self._metrics, "capability_manifest_events", operation="report", result=disposition.value)
+        return disposition
 
     def qualified_workers(
         self,
@@ -243,8 +262,8 @@ class CapabilitySchedulerService:
                     return assignment
             return None
 
-    @staticmethod
     def _candidate_qualification(
+        self,
         job: JobRecord,
         snapshot: WorkerCapabilitySnapshot,
         queues: tuple[QueueClass, ...],
@@ -253,6 +272,7 @@ class CapabilitySchedulerService:
         if job.queue not in queues or job.executor not in executors:
             return None
         if job.job_type not in snapshot.authorized_job_types:
+            worker_event(self._metrics, "capability_scheduling_rejections", reason="unauthorized")
             return None
         policy = policy_for(job.job_type)
         result = qualify(
@@ -262,7 +282,17 @@ class CapabilitySchedulerService:
             result_schema_version=job.result_schema_version,
             requirements=policy.capabilities,
         )
+        self._record_qualification(result)
         return result if result.qualified else None
+
+    def _record_qualification(self, result: QualificationResult) -> None:
+        if not result.qualified:
+            worker_event(self._metrics, "capability_scheduling_rejections", reason=result.reason.value)
+        if self._metrics is not None and result.reason in {
+            QualificationReason.QUALIFIED,
+            QualificationReason.NO_CAPACITY,
+        }:
+            _ = self._metrics.safe_observe("seasonalweather_capability_effective_slots", result.effective_capacity)
 
     def _reserve_and_acquire(
         self,
@@ -336,6 +366,7 @@ class CapabilitySchedulerService:
             worker_id = self._worker_by_lease.pop(key)
             self._reservation_by_lease.pop(key, None)
             result = self.durable.reject_unacknowledged(lease)
+            worker_event(self._metrics, "capability_scheduling_rejections", reason="worker_rejected")
             self.registry.reject_assignment(
                 worker_id,
                 lease_key=key,
@@ -431,6 +462,7 @@ class CapabilitySchedulerService:
             worker_instance_id=snapshot.worker_instance_id,
         )
         self.registry.add_probe(worker_id, probe)
+        worker_event(self._metrics, "capability_probes", mode=mode.value, result="requested")
         self._outbound_probes.setdefault(worker_id, []).append(probe)
         return probe
 

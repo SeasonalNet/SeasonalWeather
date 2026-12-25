@@ -13,6 +13,7 @@ from seasonalweather.config import AuthMode
 from seasonalweather.database import SeasonalDatabase
 from seasonalweather.diagnostics.bindings import RUNTIME_CODES
 from seasonalweather.lifecycle import Lifecycle, LifecycleState, LifecycleTimeouts, TaskSupervisor
+from seasonalweather.observability.metrics import MetricsRegistry
 from seasonalweather.runtime_diagnostics import fatal as runtime_fatal
 from seasonalweather.runtime_diagnostics.evidence import capture_exception
 from seasonalweather.runtime_diagnostics.fatal import FatalBoundary, SecondaryFailureLedger
@@ -392,8 +393,23 @@ def test_run_api_server_impl_wires_marker_optional_failure_and_pruning(
     )
     monkeypatch.setattr(api_server.RuntimeDiagnosticService, "prune_resolved", observe_prune)
 
+    registries: list[MetricsRegistry] = []
+
+    def capture_app(*_args: object, metrics: MetricsRegistry, **_kwargs: object) -> object:
+        registries.append(metrics)
+        return object()
+
+    monkeypatch.setattr(api_server, "create_app", capture_app)
     assert api_server.main(["--config", "unused", "--host", "127.0.0.1", "--port", "0"]) == 0
 
+    assert len(registries) == 1
+    rendered = registries[0].render()
+    assert 'lifecycle_stages_total{role="controller",stage="configuration_validated"} 1' in rendered
+    assert 'lifecycle_stages_total{role="controller",stage="service_stopped"} 1' in rendered
+    assert (
+        f'diagnostic_occurrences_total{{diagnostic_class="4",diagnostic_code="{RUNTIME_CODES["optional_task_degraded"]}"'
+        in rendered
+    )
     marker = _Marker.latest
     assert marker is not None
     assert marker.stages == ["starting", "running", "draining", "stopping", "stopped"]
@@ -413,8 +429,8 @@ def test_actual_run_api_server_reports_fatal_seam(
     reported: list[BaseException] = []
 
     class Boundary:
-        def __init__(self, _service: object, _context: object, _secondary: object) -> None:
-            return None
+        def __init__(self, _service: object, _context: object, _secondary: object, *, metrics: object) -> None:
+            assert isinstance(metrics, MetricsRegistry)
 
         def report(self, exception: BaseException) -> None:
             reported.append(exception)

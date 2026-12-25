@@ -6,11 +6,17 @@ import datetime as dt
 import json
 import platform
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from .build_metadata import BuildInfo
+from .observability.lifecycle_metrics import metrics_or_default, record_lifecycle_duration
+
+if TYPE_CHECKING:
+    from .observability.metrics import MetricsRegistry
 
 
 class LifecycleStage(StrEnum):
@@ -36,7 +42,9 @@ class LifecycleRecordWriter:
     build_info: BuildInfo
     output: Callable[[str], object] | None = None
     clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)
+    metrics: MetricsRegistry | None = field(default=None, repr=False, compare=False)
     last_stage: LifecycleStage | None = field(default=None, init=False, compare=False)
+    _phase_starts: dict[str, float] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def startup_identity(self, *, image_profile: str | None = None) -> None:
         info = self.build_info
@@ -71,6 +79,40 @@ class LifecycleRecordWriter:
         if reason is not None:
             record["reason"] = reason[:64]
         self._write(record)
+        self._observe_stage(stage)
+
+    def _observe_stage(self, stage: LifecycleStage) -> None:
+        if self.role not in {"controller", "worker"}:
+            return
+        _ = metrics_or_default(self.metrics).safe_inc(
+            "seasonalweather_lifecycle_stages_total", labels={"role": self.role, "stage": stage}
+        )
+        self._observe_phase(stage)
+
+    def _observe_phase(self, stage: LifecycleStage) -> None:
+        if stage is LifecycleStage.SERVICE_STARTING:
+            now = time.monotonic()
+            self._phase_starts["startup"] = now
+            if self.role == "controller":
+                self._phase_starts["warmup"] = now
+        elif stage is LifecycleStage.SERVICE_READY:
+            self.finish_phase("startup", "ready")
+        elif stage is LifecycleStage.SERVICE_STARTED_DEGRADED:
+            self.finish_phase("startup", "degraded")
+        elif stage is LifecycleStage.BACKGROUND_WARMUP_COMPLETE:
+            self.finish_phase("warmup", "completed")
+        elif stage is LifecycleStage.SERVICE_DRAINING:
+            self.finish_phase("startup", "cancelled")
+            self.finish_phase("warmup", "cancelled")
+            if self.role == "worker":
+                self._phase_starts.setdefault("drain", time.monotonic())
+        elif stage is LifecycleStage.SERVICE_STOPPED and self.role == "worker":
+            self.finish_phase("drain", "completed")
+
+    def finish_phase(self, phase: str, outcome: str) -> None:
+        started = self._phase_starts.pop(phase, None)
+        if started is not None:
+            record_lifecycle_duration(self.metrics, self.role, phase, outcome, started)
 
     def _write(self, record: dict[str, object]) -> None:
         record["observed_at"] = self._timestamp()

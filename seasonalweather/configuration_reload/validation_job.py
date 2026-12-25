@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from seasonalweather.job_store import (
     DurableJobService,
@@ -25,6 +25,9 @@ from seasonalweather.validation.probe_factory import configured_preflight_probes
 
 from .candidate_store import CandidateIntegrityError, CandidateStore
 from .models import CandidateRecord
+
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
 
 _DEFAULT_POLICY = ValidationPolicy(warning_acknowledgment_required=True)
 
@@ -46,11 +49,13 @@ class ValidationJobRunner:
         *,
         preflight_executor: Any = None,
         validation_policy: ValidationPolicy = _DEFAULT_POLICY,
+        metrics: MetricsRegistry | None = None,
         clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC).replace(microsecond=0),
     ) -> None:
         self.store = store
         self.job_service = job_service
         self.preflight_executor = preflight_executor
+        self.metrics = metrics
         self.validation_policy = validation_policy
         self.clock = clock
 
@@ -279,7 +284,7 @@ class ValidationJobRunner:
             policy=self.validation_policy,
             clock=self.clock,
         )
-        report = await validate_compiled(compiled, context=context)
+        report = await validate_compiled(compiled, context=context, operation="reload", metrics=self.metrics)
         mapping = report.to_dict()
         report_ref, report_sha256 = self.store.store_report(candidate, mapping)
         return {

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from seasonalweather.configuration_reload.safe_point import PUBLICATION, WORKER_RESULT, ActivityRegistry
 from seasonalweather.lifecycle import WorkClass
@@ -16,6 +16,9 @@ from .promotion import PromotionService
 from .service import ArtifactService
 from .staging import StagingService
 from .transport import ArtifactTransport, SharedVolumeArtifactTransport
+
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,7 @@ def build_controller_artifact_composition(
     work_root: Path,
     maximum_bytes: int,
     maximum_duration_seconds: float = 900.0,
+    metrics: MetricsRegistry | None = None,
 ) -> ControllerArtifactComposition:
     """Compose P1-10 production owners without creating a worker process."""
 
@@ -46,6 +50,7 @@ def build_controller_artifact_composition(
         admission_check=lambda: orchestrator.lifecycle.require(WorkClass.PUBLICATION),
         activity_context=lambda: activities.activity(PUBLICATION),
         wav_policy=WavPolicy(maximum_duration_seconds=maximum_duration_seconds),
+        metrics=metrics,
     )
 
     def authority(assignment: Any) -> CurrentArtifactAuthority:

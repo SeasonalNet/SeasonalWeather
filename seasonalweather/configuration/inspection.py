@@ -7,6 +7,7 @@ import os
 from collections.abc import Mapping
 from enum import Enum
 from pathlib import PurePath
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from seasonalweather.config import AppConfig
@@ -20,6 +21,9 @@ from seasonalweather.validation import (
     configured_preflight_probes,
     validate_compiled,
 )
+
+if TYPE_CHECKING:
+    from seasonalweather.observability.metrics import MetricsRegistry
 
 
 def configuration_schema() -> dict[str, object]:
@@ -41,6 +45,7 @@ async def validate_configuration(
     *,
     preflight: bool = False,
     warnings_as_errors: bool = False,
+    metrics: MetricsRegistry | None = None,
 ) -> dict[str, object]:
     compiled = compile_path(config_path)
     environment_inputs = tuple(
@@ -52,6 +57,7 @@ async def validate_configuration(
     )
     report = await validate_compiled(
         compiled,
+        metrics=metrics,
         context=ValidationContext(
             preflight_enabled=preflight,
             preflight_probes=configured_preflight_probes(compiled) if preflight else (),

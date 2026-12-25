@@ -8,9 +8,10 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from ..jobs.policies import JobType
+from ..observability.worker_metrics import worker_event
 from .manifest import (
     CapabilityManifest,
     CapabilityUpdate,
@@ -21,6 +22,11 @@ from .manifest import (
 from .models import CapabilityRecord, OperationalState
 from .probes import CapabilityProbe, ProbeMatch, ProbeTracker
 from .qualification import WorkerQualificationView, compatible_records
+
+if TYPE_CHECKING:
+    from ..observability.metrics import MetricsRegistry
+
+_FLAP_WINDOW = dt.timedelta(minutes=1)
 
 
 class ReservationState(StrEnum):
@@ -143,6 +149,8 @@ class _WorkerState:
     active: dict[tuple[str, str, str, int], tuple[str, ...]] = field(default_factory=dict)
     probes: ProbeTracker = field(default_factory=ProbeTracker)
     last_requalification_reason: str | None = None
+    availability_changed_at: dict[str, dt.datetime] = field(default_factory=dict)
+    staleness_recorded: bool = False
 
 
 def _utc(value: dt.datetime) -> dt.datetime:
@@ -171,6 +179,14 @@ def _reservation_snapshot_current(
         and not state.probe_required
         and state.manifest.epoch == expected_epoch
         and state.manifest.digest == expected_digest
+    )
+
+
+def _capability_available(record: CapabilityRecord) -> bool:
+    return (
+        record.implemented
+        and record.accepting_new_jobs
+        and record.operational_state in {OperationalState.HEALTHY, OperationalState.DEGRADED}
     )
 
 
@@ -223,11 +239,13 @@ class CapabilityRegistry:
         *,
         allowed_capabilities: frozenset[str],
         maximum_validity_seconds: int = 300,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         if not 1 <= maximum_validity_seconds <= 900:
             raise ValueError("maximum capability validity is out of bounds")
         self._allowed = allowed_capabilities
         self._maximum_validity = maximum_validity_seconds
+        self._metrics = metrics
         self._workers: dict[str, _WorkerState] = {}
         self._lock = threading.RLock()
 
@@ -257,7 +275,11 @@ class CapabilityRegistry:
             if reconnect:
                 prior_state = cast(_WorkerState, prior)
                 if manifest.epoch < prior_state.manifest.epoch:
+                    worker_event(self._metrics, "swwp_fences", reason="stale_reconnect_manifest")
+                    worker_event(self._metrics, "swwp_epochs", axis="capability_reconnect", result="stale")
                     raise ValueError("reconnect manifest epoch is stale")
+                result = "same" if manifest.epoch == prior_state.manifest.epoch else "advanced"
+                worker_event(self._metrics, "swwp_epochs", axis="capability_reconnect", result=result)
             state = self._new_worker_state(
                 worker_id,
                 worker_instance_id,
@@ -274,7 +296,12 @@ class CapabilityRegistry:
             if reconnect:
                 state.active = dict(cast(_WorkerState, prior).active)
             self._workers[worker_id] = state
+            self._record_connect(prior is not None, reconnect)
             return self._snapshot(state, now)
+
+    def _record_connect(self, had_prior: bool, reconnect: bool) -> None:
+        kind = "reconnect" if reconnect else "new_instance" if had_prior else "initial"
+        worker_event(self._metrics, "swwp_connects", kind=kind)
 
     def publish_controller_local(
         self,
@@ -453,15 +480,7 @@ class CapabilityRegistry:
             if not _manifest_names_allowed(result.manifest, self._allowed):
                 self._invalidate(state, "unauthorized_capability_update")
                 raise PermissionError("update contains undeclared capability name")
-            state.manifest = result.manifest
-            state.effective_records = compatible_records(
-                result.manifest.records,
-                allowed_names=state.authorized_capabilities,
-            )
-            state.refresh_at, state.expiry_at = self._freshness(state.effective_records, now)
-            state.trusted = True
-            state.probe_required = False
-            state.last_requalification_reason = None
+            self._replace_manifest(state, result.manifest, now)
             return result.disposition
 
     def apply_full_report(
@@ -503,6 +522,7 @@ class CapabilityRegistry:
         manifest: CapabilityManifest,
         now: dt.datetime,
     ) -> None:
+        self._record_availability(state, manifest, now)
         state.manifest = manifest
         state.effective_records = compatible_records(
             manifest.records,
@@ -512,6 +532,35 @@ class CapabilityRegistry:
         state.trusted = True
         state.probe_required = False
         state.last_requalification_reason = None
+        state.staleness_recorded = False
+
+    def _record_availability(self, state: _WorkerState, manifest: CapabilityManifest, now: dt.datetime) -> None:
+        if self._metrics is None:
+            return
+        was_available = {record.name: _capability_available(record) for record in state.manifest.records}
+        current = tuple(record for record in manifest.records if record.name in state.authorized_capabilities)
+        transitions = state.availability_changed_at
+        for name in transitions.keys() - {record.name for record in current}:
+            del transitions[name]
+        for record in current:
+            self._record_availability_transition(was_available, transitions, record, now)
+
+    def _record_availability_transition(
+        self,
+        prior: dict[str, bool],
+        transitions: dict[str, dt.datetime],
+        record: CapabilityRecord,
+        now: dt.datetime,
+    ) -> None:
+        available = _capability_available(record)
+        if prior.get(record.name, available) == available:
+            return
+        direction = "available" if available else "unavailable"
+        worker_event(self._metrics, "capability_availability_transitions", direction=direction)
+        previous_change = transitions.get(record.name)
+        if previous_change is not None and dt.timedelta() <= now - previous_change <= _FLAP_WINDOW:
+            worker_event(self._metrics, "capability_flaps")
+        transitions[record.name] = now
 
     def heartbeat(
         self,
@@ -552,9 +601,21 @@ class CapabilityRegistry:
             for worker_id, state in self._workers.items():
                 if _expire_worker(state, now):
                     changed.append(worker_id)
-                if state.probes.expire(now):
-                    self._invalidate(state, "probe_timeout")
+                    self._record_staleness(state)
+                self._expire_probes(state, now)
         return tuple(sorted(set(changed)))
+
+    def _record_staleness(self, state: _WorkerState) -> None:
+        if not state.staleness_recorded:
+            worker_event(self._metrics, "capability_staleness")
+            state.staleness_recorded = True
+
+    def _expire_probes(self, state: _WorkerState, now: dt.datetime) -> None:
+        expired = state.probes.expire(now)
+        if expired:
+            self._invalidate(state, "probe_timeout")
+            for probe in expired:
+                worker_event(self._metrics, "capability_probes", mode=probe.mode.value, result="timeout")
 
     def snapshots(self, now: dt.datetime) -> tuple[WorkerCapabilitySnapshot, ...]:
         now = _utc(now)
@@ -633,6 +694,7 @@ class CapabilityRegistry:
                 expected_epoch=expected_epoch,
                 expected_digest=expected_digest,
             ):
+                worker_event(self._metrics, "capability_scheduling_rejections", reason="stale_snapshot")
                 raise RuntimeError("qualification snapshot is stale")
             state = cast(_WorkerState, state)
             existing = state.reservations.get(reservation_id)
@@ -642,6 +704,7 @@ class CapabilityRegistry:
                 return existing
             snapshot = self._snapshot(state, now)
             if any(snapshot.effective_capacity.get(name, 0) <= 0 for name in names):
+                worker_event(self._metrics, "capability_scheduling_rejections", reason="no_capacity_at_reservation")
                 raise RuntimeError("capability capacity is unavailable")
             reservation = CapacityReservation(
                 reservation_id=reservation_id,
@@ -856,5 +919,6 @@ class CapabilityRegistry:
     ) -> _WorkerState:
         state = self._workers.get(worker_id)
         if state is None or state.session_id != session_id or state.worker_instance_id != worker_instance_id:
+            worker_event(self._metrics, "swwp_fences", reason="capability_session")
             raise PermissionError("capability update belongs to a stale session")
         return state

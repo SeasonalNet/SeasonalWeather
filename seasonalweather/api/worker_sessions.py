@@ -11,9 +11,10 @@ from typing import Protocol, cast, final
 
 from ..capabilities.service import CapabilitySchedulerService
 from ..observability.metrics import MetricsRegistry, WorkerTelemetryMetricsPort
+from ..observability.worker_metrics import worker_event
 from ..swwp.adapter import DurableSwwpPort
 from ..swwp.auth import ControllerVersionSupport, RegistrationPolicy
-from ..swwp.codec import decode, encode
+from ..swwp.codec import ProtocolCodecError, decode, encode
 from ..swwp.constants import (
     DEFAULT_LIMITS,
     SUBPROTOCOL,
@@ -72,6 +73,7 @@ class LiveWorkerSession:
         diagnostics: WorkerDiagnosticPort | None = None,
         telemetry: WorkerTelemetryMetricsPort | None = None,
         metrics: MetricsRegistry | None = None,
+        controller_release: tuple[str, str] | None = None,
         version_support: ControllerVersionSupport | None = None,
         limits: ProtocolLimits = DEFAULT_LIMITS,
         heartbeat_interval_seconds: int = 15,
@@ -101,6 +103,8 @@ class LiveWorkerSession:
             diagnostics=diagnostics,
             telemetry=telemetry,
             require_worker_readiness=True,
+            metrics=metrics,
+            controller_release=controller_release,
         )
         self._send_lock: asyncio.Lock = asyncio.Lock()
         self._stop: asyncio.Event = asyncio.Event()
@@ -109,6 +113,7 @@ class LiveWorkerSession:
     async def run(self) -> None:
         offered = _offered_subprotocols(self.websocket)
         if offered != (SUBPROTOCOL,):
+            self._protocol_error("handshake", "unsupported_version")
             await self.websocket.close(code=1002, reason="exact SWWP/1 subprotocol required")
             return
         await self.websocket.accept(subprotocol=SUBPROTOCOL)
@@ -146,21 +151,16 @@ class LiveWorkerSession:
             if message.get("type") == "websocket.disconnect":
                 return
             raw = message.get("bytes")
-            if raw is None:
-                text = message.get("text")
-                if not isinstance(text, str):
-                    raise ValueError("SWWP WebSocket message must contain bytes or text")
+            if raw is None and isinstance(text := message.get("text"), str):
                 raw = text.encode("utf-8")
             if not isinstance(raw, bytes):
+                self._protocol_error("decode", "invalid_envelope")
                 raise ValueError("SWWP WebSocket message must contain bytes or text")
-            if self._metrics is not None:
-                _ = self._metrics.safe_inc("seasonalweather_swwp_messages_total", labels={"direction": "inbound"})
-                _ = self._metrics.safe_inc(
-                    "seasonalweather_swwp_bytes_total", len(raw), labels={"direction": "inbound"}
-                )
+            self._record_traffic("inbound", len(raw))
             try:
                 incoming = decode(raw)
-            except Exception:
+            except Exception as exc:
+                self._protocol_error("decode", _codec_category(exc))
                 await self.websocket.close(code=1002, reason="invalid SWWP message")
                 return
             responses = self.session.receive(incoming)
@@ -191,12 +191,29 @@ class LiveWorkerSession:
                 return
 
     async def _send(self, envelope: Envelope) -> None:
-        data = encode(envelope)
+        try:
+            data = encode(envelope)
+        except ProtocolCodecError as exc:
+            self._protocol_error("encode", exc.category.value)
+            raise
         async with self._send_lock:
             await self.websocket.send_bytes(data)
-        if self._metrics is not None:
-            _ = self._metrics.safe_inc("seasonalweather_swwp_messages_total", labels={"direction": "outbound"})
-            _ = self._metrics.safe_inc("seasonalweather_swwp_bytes_total", len(data), labels={"direction": "outbound"})
+        self._record_traffic("outbound", len(data))
+
+    def _record_traffic(self, direction: str, size: int) -> None:
+        if self._metrics is None:
+            return
+        labels = {"direction": direction}
+        _ = self._metrics.safe_inc("seasonalweather_swwp_messages_total", labels=labels)
+        _ = self._metrics.safe_inc("seasonalweather_swwp_bytes_total", size, labels=labels)
+        _ = self._metrics.safe_observe("seasonalweather_swwp_message_size_bytes", size, labels=labels)
+
+    def _protocol_error(self, stage: str, category: str) -> None:
+        worker_event(self._metrics, "swwp_protocol_errors", stage=stage, category=category)
+
+
+def _codec_category(exc: Exception) -> str:
+    return exc.category.value if isinstance(exc, ProtocolCodecError) else "internal_rejection"
 
 
 @final

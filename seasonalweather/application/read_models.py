@@ -187,4 +187,5 @@ class RuntimeReadModelService:
             self.config_path,
             preflight=preflight,
             warnings_as_errors=warnings_as_errors,
+            metrics=getattr(self.orch, "metrics", None),
         )

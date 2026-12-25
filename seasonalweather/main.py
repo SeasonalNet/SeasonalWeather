@@ -163,7 +163,7 @@ class Orchestrator:
         _APP_CFG = cfg
         _sf_set_app_config(cfg)
         self.cfg = cfg
-        self.lifecycle = lifecycle or Lifecycle(cfg.lifecycle)
+        self.lifecycle = lifecycle or Lifecycle(cfg.lifecycle, metrics=metrics)
         self.supervisor = supervisor or TaskSupervisor(self.lifecycle)
         self.lifecycle_records = lifecycle_records
         self.metrics = metrics
@@ -176,7 +176,7 @@ class Orchestrator:
         self.worker_active_root: Path | None = None
         self.configuration_generation = 0
         self.capability_registry = capability_registry or CapabilityRegistry(
-            allowed_capabilities=declared_capability_names()
+            allowed_capabilities=declared_capability_names(), metrics=metrics
         )
         self.api = NWSApi(metrics=metrics)
         _sf_set_nws_api(self.api)
@@ -1101,9 +1101,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default="/etc/seasonalweather/config.yaml")
     args = ap.parse_args(effective_argv)
 
+    from .observability import create_default_metrics
+
     cfg = load_config(args.config)
-    _setup_logging(cfg)
-    orch = Orchestrator(cfg)
+    metrics = create_default_metrics()
+    _setup_logging(cfg, metrics=metrics)
+    orch = Orchestrator(cfg, metrics=metrics)
     asyncio.run(orch.run())
     return 0
 
