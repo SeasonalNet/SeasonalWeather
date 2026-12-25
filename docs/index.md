@@ -50,6 +50,7 @@ points to the detailed contracts.
 - [Observability](p2-07-observability.md)
 - [P7-01 measurement schema and cardinality policy](p7-01-measurement-schema.md)
 - [P7-06 benchmark methodology and dashboards](p7-06-benchmark-methodology.md)
+- [P7-07 production evidence collection](p7-07-production-evidence.md)
 - [Phase 2 exit gate](p2-09-exit-gate.md)
 
 ## Runtime and protocol reference

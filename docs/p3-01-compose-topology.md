@@ -14,12 +14,25 @@ controller does not have an embedded-executor fallback.
 | `liquidsoap` | enabled | playout queues and stream output | `savonet/liquidsoap:v2.3.3` |
 | `maintenance-worker` | `maintenance` profile | maintenance SWWP work only | `seasonalweather-worker:maintenance` |
 | `icecast` | `icecast` profile | optional stream server | `ghcr.io/libretime/icecast:2.5.0` |
+| `evidence-collector` | `evidence` profile | read-only `/metrics` snapshot capture for P7-07 evidence | `curlimages/curl:8.11.1` |
 
 The `maintenance` profile is not part of the routine worker's capability
 surface. Enabling it adds a separate maintenance-queue worker; it does not
 grant routine or TTS work. The `icecast` profile is an optional colocated
 stream server. Without that profile, `SEASONALWEATHER_ICECAST_HOST` must point
 to an external Icecast service.
+
+The `evidence` profile adds an optional read-only `evidence-collector`
+sidecar that periodically captures the controller's `/metrics` endpoint into
+an operator-owned evidence directory for P7-07 production evidence
+collection (see [P7-07 production evidence](p7-07-production-evidence.md)).
+It runs the public `curlimages/curl` image — no SeasonalWeather image is
+involved — starts only after the controller reports ready, holds no
+credentials, never writes to SeasonalWeather state, job, or artifact
+volumes, and writes nothing on a failed scrape so missing samples remain
+honest coverage gaps. The host evidence directory
+(`SEASONALWEATHER_EVIDENCE_DIR`, default `./evidence`) must be owned by
+UID/GID `10001`.
 
 `seasonal-ttsd`, OpenAI-compatible TTS providers, and PostgreSQL are not
 Compose services in P3-01. They remain external dependencies until their

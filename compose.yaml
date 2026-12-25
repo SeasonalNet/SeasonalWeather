@@ -619,6 +619,27 @@ services:
     volumes:
       - ${SEASONALWEATHER_ICECAST_CONFIG_FILE:-./config/icecast.xml}:/etc/icecast.xml:ro
 
+  evidence-collector:
+    profiles:
+      - evidence
+    image: ${SEASONALWEATHER_EVIDENCE_COLLECTOR_IMAGE:-curlimages/curl:8.11.1}
+    <<: *seasonal-security
+    user: "10001:10001"
+    entrypoint:
+      - /bin/sh
+      - /usr/local/bin/p7-07-evidence-collect.sh
+    environment:
+      EVIDENCE_COLLECTOR_EVIDENCE_DIR: /evidence
+      EVIDENCE_COLLECTOR_METRICS_URL: http://controller:9080/metrics
+      EVIDENCE_COLLECTOR_INTERVAL_SECONDS: >-
+        ${SEASONALWEATHER_EVIDENCE_COLLECTOR_INTERVAL_SECONDS:-900}
+    volumes:
+      - ./scripts/p7-07-evidence-collect.sh:/usr/local/bin/p7-07-evidence-collect.sh:ro
+      - ${SEASONALWEATHER_EVIDENCE_DIR:-./evidence}:/evidence
+    depends_on:
+      controller:
+        condition: service_healthy
+
 secrets:
   ICECAST_SOURCE_PASSWORD:
     file: ${SEASONALWEATHER_SECRET_DIR:-./secrets}/ICECAST_SOURCE_PASSWORD
