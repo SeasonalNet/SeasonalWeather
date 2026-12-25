@@ -238,6 +238,7 @@ points include:
 - [Archive product reconciliation](docs/p4-05-product-reconciliation.md)
 - [Recent archive backfill](docs/p4-06-recent-backfill.md)
 - [Phase 4 acceptance checks](docs/p4-07-acceptance.md)
+- [Synthetic benchmark harness and dashboards](docs/p7-06-benchmark-methodology.md)
 
 The systemd bootstrap, installer profiles, and host-local decoder procedure
 are retained as [legacy installer documentation](docs/INSTALLER.md) for

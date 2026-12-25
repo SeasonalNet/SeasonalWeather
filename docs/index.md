@@ -49,6 +49,7 @@ points to the detailed contracts.
 - [Health/lifecycle image contract](p2-06-health-lifecycle.md)
 - [Observability](p2-07-observability.md)
 - [P7-01 measurement schema and cardinality policy](p7-01-measurement-schema.md)
+- [P7-06 benchmark methodology and dashboards](p7-06-benchmark-methodology.md)
 - [Phase 2 exit gate](p2-09-exit-gate.md)
 
 ## Runtime and protocol reference
