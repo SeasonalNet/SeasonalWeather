@@ -6,8 +6,8 @@ name: ${SEASONALWEATHER_COMPOSE_PROJECT:-seasonalweather}
 # image tags or immutable digests in compose.env before starting this file.
 # ///
 
-# /// 
-# note: this compose stack was tailored explicitly for SeasonalNet's own 
+# ///
+# note: this compose stack was tailored explicitly for SeasonalNet's own
 # production deployment, it's good as a reference for making your own compose
 # stack, but please don't blindly use this without having mapped out your own
 # production needs and what you'll run (certain workers, Postgres versions, etc.)

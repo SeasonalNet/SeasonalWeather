@@ -1,7 +1,7 @@
- Volume sw-p6-gate-20261226t014056z-144965_postgres-pitr-data Creating 
- Volume sw-p6-gate-20261226t014056z-144965_postgres-pitr-data Created 
- Container sw-p6-gate-20261226t014056z-144965-postgres-pitr-run-07acfab77d7f Creating 
- Container sw-p6-gate-20261226t014056z-144965-postgres-pitr-run-07acfab77d7f Created 
+ Volume sw-p6-gate-20261226t014056z-144965_postgres-pitr-data Creating
+ Volume sw-p6-gate-20261226t014056z-144965_postgres-pitr-data Created
+ Container sw-p6-gate-20261226t014056z-144965-postgres-pitr-run-07acfab77d7f Creating
+ Container sw-p6-gate-20261226t014056z-144965-postgres-pitr-run-07acfab77d7f Created
 faf656cc0043d4736e0f7263d25303ac74ef83fdaa533d963ab2f6b2a7cec574
 PITR seed container: faf656cc0043d4736e0f7263d25303ac74ef83fdaa533d963ab2f6b2a7cec574\n+ install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/19/docker
 + rm -rf '/var/lib/postgresql/19/docker/*'
@@ -13,7 +13,7 @@ pg_basebackup: write-ahead log start point: 0/0D000028 on timeline 1
 pg_basebackup: starting background WAL receiver
 pg_basebackup: created temporary replication slot "pg_basebackup_261"
 97200/97200 kB (100%), 0/1 tablespace (...esql/19/docker/global/pg_control)
-97200/97200 kB (100%), 1/1 tablespace                                         
+97200/97200 kB (100%), 1/1 tablespace
 pg_basebackup: write-ahead log end point: 0/0D000128
 pg_basebackup: waiting for background process to finish streaming ...
 pg_basebackup: syncing data to disk ...
