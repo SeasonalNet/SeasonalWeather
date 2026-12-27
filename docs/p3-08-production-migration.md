@@ -89,6 +89,14 @@ The preflight stops on an invalid config, missing worker capability required by
 the selected TTS mode, mutable image reference, unavailable backup, or
 ambiguous current publisher ownership.
 
+A PostgreSQL major-version image change is a separate database migration. The
+PostGIS PostgreSQL 19 image uses `PGDATA=/var/lib/postgresql/19/docker` and
+expects persistent storage mounted at `/var/lib/postgresql`. Changing the image
+or mount path does not upgrade an existing PostgreSQL 17 cluster; if one exists,
+use a verified backup and an approved `pg_upgrade` or dump/restore procedure,
+then verify PostGIS and SeasonalWeather migrations before starting the new
+controller graph.
+
 ## Cutover procedure
 
 The following commands are a controlled example. The operator substitutes the

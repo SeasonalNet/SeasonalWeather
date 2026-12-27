@@ -35,3 +35,16 @@ Together these runs satisfy the Revision 10 Phase 4 exit gate. The live check
 samples audibility, not gap-free routine playback. It uses the routine worker
 profile and a deterministic recovery response, not every TTS image or live NWS.
 These are local results; no hosted CI or merge result is recorded here.
+
+## PostgreSQL 19 rerun — 2026-12-25
+
+The requester reran `make phase4-docker-gate` as the first half of
+`make phase4-docker-gate && make phase6-live-gate`. The P4 gate passed against
+`postgis/postgis:19-3.7` (PostgreSQL 19.0), using disposable project
+`sw-p4-gate-vpu8ibys`. Controller and worker readiness, PostGIS SRID 4326,
+decoded stream checks before/during/after PostgreSQL outage, outage snapshot
+survival through cold controller restart, replay and SQLite acknowledgement,
+repeat migration, archive/checkpoint consistency, and separate logical backup
+restore all passed. The requester-provided terminal output is the available P4
+record; the runner did not retain a tracked receipt for this run. See the
+[curated P4 PostgreSQL 19 evidence note](evidence/p4-07-postgresql-19-rerun/README.md).

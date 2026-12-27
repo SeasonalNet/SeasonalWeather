@@ -73,6 +73,28 @@ def test_compose_overlay_is_disposable_and_isolated() -> None:
     assert "ports:" not in text
 
 
+def test_custom_postgres_startup_creates_nested_data_directory() -> None:
+    compose = COMPOSE.read_text(encoding="utf-8")
+    gate = GATE.read_text(encoding="utf-8")
+    assert 'install -d -o postgres -g postgres -m 0700 "$${PGDATA}"' in compose
+    assert any(
+        "install -d -o postgres -g postgres -m 0700" in line and r"\$PGDATA" in line for line in gate.splitlines()
+    )
+
+
+def test_compose_uses_postgresql_19_data_directory_layout() -> None:
+    p4_compose = (ROOT / "tools/p4_gate.compose.yaml").read_text(encoding="utf-8")
+    p6_compose = COMPOSE.read_text(encoding="utf-8")
+    assert "image: postgis/postgis:19-3.7" in p4_compose
+    assert "postgres-data:/var/lib/postgresql" in p4_compose
+    assert "image: postgis/postgis:17-3.5" not in p4_compose
+    assert p6_compose.count("image: postgis/postgis:19-3.7") == 3
+    assert p6_compose.count("PGDATA: /var/lib/postgresql/19/docker") == 2
+    for volume in ("postgres-replica-data", "postgres-restore-data", "postgres-pitr-data"):
+        assert f"{volume}:/var/lib/postgresql" in p6_compose
+    assert "/var/lib/postgresql/data" not in p6_compose
+
+
 def test_gate_records_software_boundary_without_claiming_host_reboot() -> None:
     text = GATE.read_text(encoding="utf-8")
     assert "runtime-wide-interruption" in text

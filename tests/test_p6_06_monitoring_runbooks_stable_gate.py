@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = ROOT / "docs/p6-06-monitoring-runbooks-stable-gate.md"
 TEST_MODULE = Path(__file__)
 EVIDENCE = ROOT / "docs/evidence/p6-06-technical-stable"
+P6_PG19_EVIDENCE = ROOT / "docs/evidence/p6-06-postgresql-19-20261226T014056Z-144965"
+P4_PG19_EVIDENCE = ROOT / "docs/evidence/p4-07-postgresql-19-rerun"
 
 
 def test_tracked_technical_stable_evidence_bundle_is_complete() -> None:
@@ -29,6 +31,33 @@ def test_tracked_technical_stable_evidence_bundle_is_complete() -> None:
     for name, digest in entries.items():
         actual = hashlib.sha256((EVIDENCE / name).read_bytes()).hexdigest()
         assert actual == digest
+
+
+def test_postgresql_19_rerun_evidence_bundles_are_complete() -> None:
+    bundles = (
+        (
+            P6_PG19_EVIDENCE,
+            {
+                "README.md",
+                "receipt.json",
+                "events.tsv",
+                "compose.log",
+                "compose-ps.txt",
+                "pitr-basebackup.log",
+                "pitr-setup.log",
+            },
+        ),
+        (P4_PG19_EVIDENCE, {"README.md"}),
+    )
+    for evidence, expected in bundles:
+        manifest = (evidence / "manifest.sha256").read_text(encoding="utf-8").splitlines()
+        entries = {name: digest for line in manifest if line.strip() for digest, name in (line.split(maxsplit=1),)}
+        assert set(entries) == expected
+        for name, digest in entries.items():
+            assert hashlib.sha256((evidence / name).read_bytes()).hexdigest() == digest
+    receipt = (P6_PG19_EVIDENCE / "receipt.json").read_text(encoding="utf-8")
+    assert '"gate_result": "passed"' in receipt
+    assert '"project": "sw-p6-gate-20261226t014056z-144965"' in receipt
 
 
 def test_runbook_distinguishes_technical_stable_from_production_validation() -> None:

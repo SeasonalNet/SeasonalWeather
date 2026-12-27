@@ -459,7 +459,8 @@ pitr_seed_log=$receipt_dir/pitr-basebackup.log
 : >"$pitr_seed_log"
 set +e
 dc run --no-deps -T -d --entrypoint /bin/bash -e PGPASSWORD="$db_password" \
-    postgres-pitr -ec "set -x; rm -rf \"\$PGDATA\"/*; \
+    postgres-pitr -ec "set -x; install -d -o postgres -g postgres -m 0700 \"\$PGDATA\"; \
+        rm -rf \"\$PGDATA\"/*; \
         chown postgres:postgres \"\$PGDATA\"; \
         gosu postgres pg_basebackup -h postgres -U p4gate \
         -D \"\$PGDATA\" -X stream --checkpoint=fast --progress --verbose; \

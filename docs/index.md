@@ -19,6 +19,8 @@ points to the detailed contracts.
 - [Health and readiness](health-readiness.md)
 - [Optional PostgreSQL preflight](p4-01-postgresql-preflight.md)
 - [PostgreSQL migration framework and schema governance](p4-02-postgresql-migrations.md)
+- [P4-07 disposable Docker gate](p4-07-docker-gate.md)
+- [Phase 4 acceptance evidence](p4-07-acceptance.md)
 - [P6-02 PostgreSQL and outbox failure matrix](p6-02-postgresql-outbox-failure-matrix.md)
 - [P6-03 Backfill, GIS, and upstream failure matrix](p6-03-backfill-gis-upstream-failure-matrix.md)
 - [P6-04 Backup, restore, and point-in-time recovery](p6-04-backup-restore-pitr.md)

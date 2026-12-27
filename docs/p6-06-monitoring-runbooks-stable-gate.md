@@ -15,7 +15,10 @@ in the accepted receipt:
 [`docs/evidence/p6-06-technical-stable/receipt.json`](evidence/p6-06-technical-stable/receipt.json),
 which preserves the source run at
 `build/p6-live-gate/20261222T180243Z-282134/`; the receipt was eligible for
-maintainer review and the classification was subsequently accepted.
+maintainer review and the classification was subsequently accepted. A later
+PostgreSQL 19 rerun is preserved separately at
+[`docs/evidence/p6-06-postgresql-19-20261226T014056Z-144965/`](evidence/p6-06-postgresql-19-20261226T014056Z-144965/);
+it supplements, and does not replace, the accepted original evidence.
 
 Technical Stable means the repository suite and disposable live developer gates
 validate the software-owned behavior. **Technical Stable does not imply production-validated.**
@@ -132,7 +135,8 @@ verified recovery point over in-place repair.
 | `docs/p6-05-upgrade-rollback-soak.md` and `tests/test_p6_05_upgrade_rollback_soak.py` | upgrade, rollback, restart, reconnect, soak, and diagnostic coalescing | live migration, reboot, worker, and duration receipts remain required |
 | `tests/test_p6_06_monitoring_runbooks_stable_gate.py` | this document's coverage and Technical Stable/production-validation boundary | verifies documentation, not infrastructure |
 | `make quality` and the full test suite | quality baselines and architecture ownership | a green run is not restore, outage, or soak evidence |
-| `docs/evidence/p6-06-technical-stable/` | curated tracked receipt, event ledger, Compose/PITR logs, and manifest for the accepted run | excludes large generated databases, WAVs, and environment-specific copies |
+| `docs/evidence/p6-06-technical-stable/` | curated tracked receipt, event ledger, Compose/PITR logs, and manifest for the original accepted run | excludes large generated databases, WAVs, and environment-specific copies |
+| `docs/evidence/p6-06-postgresql-19-20261226T014056Z-144965/` | supplementary PostgreSQL 19 receipt, event ledger, Compose/PITR logs, and manifest | confirms the PG19 replica/PITR paths and full software-owned gate; not a new maturity decision |
 
 ## Stable gate assessment
 

@@ -34,7 +34,7 @@ services:
     volumes:
       - gate-secrets:/run/secrets:ro
   postgres:
-    image: postgis/postgis:17-3.5
+    image: postgis/postgis:19-3.7
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, p4gate, -d, p4gate]
       interval: 2s
@@ -45,7 +45,7 @@ services:
       POSTGRES_DB: p4gate
       POSTGRES_PASSWORD: ${P4_GATE_DB_PASSWORD:?Run the gate script}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql
 networks:
   # Keep the disposable service network isolated; only the controller needs
   # outbound access for bounded NWS health/backfill calls during the gate.

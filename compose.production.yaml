@@ -1,0 +1,340 @@
+name: ${SEASONALWEATHER_COMPOSE_PROJECT:-seasonalweather}
+
+# ///
+# Tailored v0.18.0 production/evidence graph.
+# Set the four SeasonalWeather image variables to the approved v0.18.0
+# image tags or immutable digests in compose.env before starting this file.
+# ///
+
+# /// 
+# note: this compose stack was tailored explicitly for SeasonalNet's own 
+# production deployment, it's good as a reference for making your own compose
+# stack, but please don't blindly use this without having mapped out your own
+# production needs and what you'll run (certain workers, Postgres versions, etc.)
+# alongside SeasonalWeather.
+# ///
+
+x-seasonal-security: &seasonal-security
+  init: true
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec
+    - /run:rw,nosuid,nodev,noexec
+  stop_grace_period: 35s
+  restart: unless-stopped
+
+services:
+  controller:
+    image: ${SEASONALWEATHER_CONTROLLER_IMAGE:?Set controller image}
+    <<: *seasonal-security
+    user: "10001:10001"
+    entrypoint: [python, -m, seasonalweather.api.server]
+    command:
+      - --config
+      - /etc/seasonalweather/config.yaml
+      - --host
+      - 0.0.0.0
+      - --port
+      - "9080"
+    expose:
+      - "9080"
+    environment:
+      LIQUIDSOAP_TELNET_HOST: liquidsoap
+      LIQUIDSOAP_TELNET_PORT: "1234"
+      PGUSER: ${SEASONALWEATHER_POSTGRES_USER:-seasonalweather}
+      PGPASSFILE: /run/secrets/POSTGRES_PGPASS
+    volumes:
+      - type: bind
+        source: ${SEASONALWEATHER_CONFIG_FILE:?Set CONFIG_FILE}
+        target: /etc/seasonalweather/config.yaml
+        read_only: true
+      - seasonalweather-state:/var/lib/seasonalweather/state
+      - seasonalweather-jobs:/var/lib/seasonalweather/jobs
+      - seasonalweather-artifacts:/var/lib/seasonalweather/artifacts
+      - type: volume
+        source: seasonalweather-artifact-staging
+        target: /var/lib/seasonalweather/artifacts/worker-artifacts/staging
+      - seasonalweather-logs:/var/log/seasonalweather
+    secrets:
+      - source: ICECAST_SOURCE_PASSWORD
+        target: ICECAST_SOURCE_PASSWORD
+        uid: "10001"
+        gid: "10001"
+        mode: "0400"
+      - source: SEASONAL_API_TOKEN
+        target: SEASONAL_API_TOKEN
+        uid: "10001"
+        gid: "10001"
+        mode: "0400"
+      - source: SEASONAL_WORKER_TOKEN
+        target: SEASONAL_WORKER_TOKEN
+        uid: "10001"
+        gid: "10001"
+        mode: "0400"
+      - source: POSTGRES_PGPASS
+        target: POSTGRES_PGPASS
+        uid: "10001"
+        gid: "10001"
+        mode: "0400"
+    depends_on:
+      liquidsoap:
+        condition: service_started
+      postgres:
+        condition: service_started
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -m
+        - seasonalweather
+        - health
+        - controller
+        - --mode
+        - readiness
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  routine-worker:
+    image: ${SEASONALWEATHER_ROUTINE_WORKER_IMAGE:?Set routine-worker image}
+    <<: *seasonal-security
+    user: "10001:10001"
+    entrypoint: [python, -m, seasonalweather, worker]
+    command:
+      - --controller-url
+      - ws://controller:9080/v1/workers/connect
+      - --profile
+      - routine-worker
+      - --worker-id
+      - ${SEASONALWEATHER_ROUTINE_WORKER_ID:-routine-worker}
+    environment:
+      SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
+      SEASONALWEATHER_WORKER_PROFILE: routine-worker
+      SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/sw-routine-health.json
+    volumes:
+      - seasonalweather-artifacts:/var/lib/seasonalweather/artifacts:ro
+      - type: volume
+        source: seasonalweather-artifact-staging
+        target: /var/lib/seasonalweather/artifacts/worker-artifacts/staging
+    secrets:
+      - source: SEASONAL_WORKER_TOKEN
+        target: SEASONAL_WORKER_TOKEN
+        uid: "10001"
+        gid: "10001"
+        mode: "0400"
+    depends_on:
+      controller:
+        condition: service_started
+    healthcheck:
+      test: [CMD, python, -m, seasonalweather, health, worker, --mode, liveness]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  voicetext-paul-worker:
+    image: ${SEASONALWEATHER_VOICETEXT_PAUL_WORKER_IMAGE:?Set VoiceText image}
+    <<: *seasonal-security
+    user: "10001:10001"
+    entrypoint: [/usr/local/bin/voicetext-paul-entrypoint]
+    command:
+      - --controller-url
+      - ws://controller:9080/v1/workers/connect
+      - --profile
+      - voicetext-paul
+      - --worker-id
+      - ${SEASONALWEATHER_VOICETEXT_PAUL_WORKER_ID:-voicetext-paul-worker}
+    environment:
+      SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
+      SEASONALWEATHER_WORKER_PROFILE: voicetext-paul
+      SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/sw-voicetext-health.json
+      DISPLAY: :99
+      HOME: /tmp/voicetext/home
+      VOICETEXT_PAUL_TMPDIR: /tmp/voicetext
+      VOICETEXT_PAUL_LOCK_PATH: /tmp/voicetext/voicetext.lock
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777,uid=0,gid=0
+      - /run:rw,nosuid,nodev,noexec
+    volumes:
+      - seasonalweather-artifacts:/var/lib/seasonalweather/artifacts:ro
+      - type: volume
+        source: seasonalweather-artifact-staging
+        target: /var/lib/seasonalweather/artifacts/worker-artifacts/staging
+      - type: volume
+        source: seasonalweather-voicetext-paul-voices
+        target: /var/lib/seasonalweather/voices/voicetext_paul
+      - type: volume
+        source: seasonalweather-voicetext-paul-wineprefixes
+        target: /var/lib/seasonalweather/wineprefixes
+    secrets:
+      - source: SEASONAL_WORKER_TOKEN
+        target: SEASONAL_WORKER_TOKEN
+        uid: "10001"
+        gid: "10001"
+        mode: "0400"
+    depends_on:
+      controller:
+        condition: service_started
+    healthcheck:
+      test: [CMD, python, -m, seasonalweather, health, worker, --mode, liveness]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  maintenance-worker:
+    image: ${SEASONALWEATHER_MAINTENANCE_WORKER_IMAGE:?Set maintenance image}
+    <<: *seasonal-security
+    user: "10001:10001"
+    entrypoint: [python, -m, seasonalweather, worker]
+    command:
+      - --controller-url
+      - ws://controller:9080/v1/workers/connect
+      - --profile
+      - maintenance
+      - --worker-id
+      - ${SEASONALWEATHER_MAINTENANCE_WORKER_ID:-maintenance-worker}
+    environment:
+      SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
+      SEASONALWEATHER_WORKER_PROFILE: maintenance
+      SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/sw-maintenance-health.json
+    volumes:
+      - seasonalweather-artifacts:/var/lib/seasonalweather/artifacts:ro
+      - type: volume
+        source: seasonalweather-artifact-staging
+        target: /var/lib/seasonalweather/artifacts/worker-artifacts/staging
+    secrets:
+      - source: SEASONAL_WORKER_TOKEN
+        target: SEASONAL_WORKER_TOKEN
+        uid: "10001"
+        gid: "10001"
+        mode: "0400"
+    depends_on:
+      controller:
+        condition: service_started
+    healthcheck:
+      test: [CMD, python, -m, seasonalweather, health, worker, --mode, liveness]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  liquidsoap:
+    image: ${SEASONALWEATHER_LIQUIDSOAP_IMAGE:-savonet/liquidsoap:v2.4.6}
+    <<: *seasonal-security
+    user: "10001:10001"
+    command: [/etc/seasonalweather/radio.liq]
+    environment:
+      SEASONALWEATHER_CONTAINER: "true"
+      SEASONALWEATHER_LIQUIDSOAP_TELNET_BIND_ADDR: 0.0.0.0
+      SEASONALWEATHER_ICECAST_HOST: ${SEASONALWEATHER_ICECAST_HOST:-icecast}
+      SEASONALWEATHER_ICECAST_PORT: ${SEASONALWEATHER_ICECAST_PORT:-8000}
+      SEASONALWEATHER_ICECAST_PASSWORD_FILE: /run/secrets/ICECAST
+    volumes:
+      - ./liquidsoap/radio.liq:/etc/seasonalweather/radio.liq:ro
+      - seasonalweather-artifacts:/var/lib/seasonalweather/artifacts:ro
+    secrets:
+      - source: ICECAST_SOURCE_PASSWORD
+        target: ICECAST
+        uid: "10001"
+        gid: "10001"
+        mode: "0400"
+
+  postgres:
+    image: ${SEASONALWEATHER_POSTGRES_IMAGE:-postgis/postgis:19-3.7}
+    init: true
+    cap_drop:
+      - NET_RAW
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec
+      - /run:rw,nosuid,nodev,noexec
+    stop_grace_period: 60s
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SEASONALWEATHER_POSTGRES_USER:-seasonalweather}
+      POSTGRES_DB: ${SEASONALWEATHER_POSTGRES_DATABASE:-seasonalweather}
+      POSTGRES_PASSWORD_FILE: /run/secrets/POSTGRES_PASSWORD
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - seasonalweather-postgres:/var/lib/postgresql
+      - type: bind
+        source: ./deploy/postgres/001-postgis.sql
+        target: /docker-entrypoint-initdb.d/001-postgis.sql
+        read_only: true
+    secrets:
+      - source: POSTGRES_PASSWORD
+        target: POSTGRES_PASSWORD
+        uid: "999"
+        gid: "999"
+        mode: "0400"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}"
+          -d "$${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+  icecast:
+    profiles: [icecast]
+    image: ${SEASONALWEATHER_ICECAST_IMAGE:-ghcr.io/libretime/icecast:2.5.0}
+    <<: *seasonal-security
+    ports:
+      - ${SEASONALWEATHER_ICECAST_PUBLISHED_PORT:-8000}:8000
+    volumes:
+      - type: bind
+        source: ${SEASONALWEATHER_ICECAST_CONFIG_FILE:-./config/icecast.xml}
+        target: /etc/icecast.xml
+        read_only: true
+
+  evidence-collector:
+    image: ${SEASONALWEATHER_EVIDENCE_COLLECTOR_IMAGE:-curlimages/curl:8.11.1}
+    <<: *seasonal-security
+    user: "10001:10001"
+    entrypoint: [/bin/sh, /usr/local/bin/p7-07-evidence-collect.sh]
+    environment:
+      EVIDENCE_COLLECTOR_EVIDENCE_DIR: /evidence
+      EVIDENCE_COLLECTOR_METRICS_URL: http://controller:9080/metrics
+      # Override with EVIDENCE_INTERVAL for a different sample cadence.
+      EVIDENCE_COLLECTOR_INTERVAL_SECONDS: ${EVIDENCE_INTERVAL:-60}
+    volumes:
+      - type: bind
+        source: ./scripts/p7-07-evidence-collect.sh
+        target: /usr/local/bin/p7-07-evidence-collect.sh
+        read_only: true
+      - ${SEASONALWEATHER_EVIDENCE_DIR:-./evidence}:/evidence
+    depends_on:
+      controller:
+        condition: service_healthy
+
+secrets:
+  ICECAST_SOURCE_PASSWORD:
+    file: ${SEASONALWEATHER_SECRET_DIR:?Set SECRET_DIR}/ICECAST_SOURCE_PASSWORD
+  SEASONAL_API_TOKEN:
+    file: ${SEASONALWEATHER_SECRET_DIR:?Set SECRET_DIR}/SEASONAL_API_TOKEN
+  SEASONAL_WORKER_TOKEN:
+    file: ${SEASONALWEATHER_SECRET_DIR:?Set SECRET_DIR}/SEASONAL_WORKER_TOKEN
+  POSTGRES_PASSWORD:
+    file: ${SEASONALWEATHER_SECRET_DIR:?Set SECRET_DIR}/POSTGRES_PASSWORD
+  POSTGRES_PGPASS:
+    file: ${SEASONALWEATHER_SECRET_DIR:?Set SECRET_DIR}/POSTGRES_PGPASS
+
+volumes:
+  seasonalweather-state:
+  seasonalweather-jobs:
+  seasonalweather-artifacts:
+  seasonalweather-artifact-staging:
+  seasonalweather-logs:
+  seasonalweather-postgres:
+  seasonalweather-voicetext-paul-voices:
+  seasonalweather-voicetext-paul-wineprefixes:
