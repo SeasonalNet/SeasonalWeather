@@ -32,4 +32,18 @@ for _ in $(seq 1 50); do
 done
 [[ -S "${socket}" ]] || { echo "Xvfb did not create ${socket}" >&2; exit 1; }
 
+ready=false
+for _ in $(seq 1 20); do
+  if timeout 3s xdpyinfo -display "${display}" >/dev/null 2>&1; then
+    ready=true
+    break
+  fi
+  kill -0 "${xvfb_pid}" 2>/dev/null || break
+  sleep 1
+done
+[[ "${ready}" == true ]] || {
+  echo "Xvfb display ${display} did not become ready" >&2
+  exit 1
+}
+
 exec python -m seasonalweather worker "$@"

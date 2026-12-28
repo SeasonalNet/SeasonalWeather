@@ -150,6 +150,10 @@ def test_specialized_workers_mount_only_engine_runtime_state() -> None:
     assert "chmod 0700 /tmp/.X11-unix /tmp/voicetext/home" in entrypoint
     assert "[[ ! -w /tmp/.X11-unix ]]" in entrypoint
     assert "stat -c %u:%a /tmp/.X11-unix" not in entrypoint
+    assert 'timeout 3s xdpyinfo -display "${display}"' in entrypoint
+    assert "for _ in $(seq 1 20); do" in entrypoint
+    assert 'kill -0 "${xvfb_pid}" 2>/dev/null || break' in entrypoint
+    assert "Xvfb display ${display} did not become ready" in entrypoint
     assert voicetext_mounts["/var/lib/seasonalweather/voices/voicetext_paul"]["source"] == (
         "seasonalweather-voicetext-paul-voices"
     )
