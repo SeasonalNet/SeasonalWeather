@@ -54,6 +54,23 @@ diagnostic/capability versions. A build ID supplied through `BUILD_ID` is
 accepted as an explicit controlled input; otherwise it is derived from the
 record's other controlled fields.
 
+Generated stamps also include a `build_environment` object: the hostname and
+kernel release visible to the stamp generator, the UTC time it started
+collecting this metadata (`build_date`), and a fixed set of tool versions
+(Python, Git, Make, uv, Docker CLI, Buildx, Cargo, rustc and cc). Unavailable
+tools are omitted. These values describe the machine or CI job that invokes
+the build, not a remote BuildKit node or the toolchain inside a build stage.
+The host Python version is separate from the target image's `python_version`.
+
+The new fields go into the embedded JSON and are visible through the version
+CLI and authenticated API. They do not change the source timestamp,
+`SOURCE_DATE_EPOCH`, or the deterministic build ID. The metadata does change
+the JSON and can change image digests across rebuilds. Use
+`make image BUILD_ENVIRONMENT=0` (or `--no-build-environment` when generating
+the stamp directly) to retain the source-only record or to avoid publishing
+host and tool details. Direct Bake without a generated stamp does not
+collect this information.
+
 The unqualified Bake matrix defaults to the post-modernization release target
 `0.18.0`; an explicit generated build-info record supplies the authoritative
 version for controlled builds.

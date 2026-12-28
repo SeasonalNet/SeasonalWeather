@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import subprocess
 import sys
@@ -8,10 +9,12 @@ from pathlib import Path
 from typing import cast
 
 import httpx2
+import pytest
 
 from seasonalweather.api.api import create_app
 from seasonalweather.api.auth import ApiPrincipal, get_api_principal
-from seasonalweather.build_metadata import BuildInfo, collect_build_info
+from seasonalweather.build_metadata import BuildInfo, BuildInfoError, collect_build_info, load_build_info
+from seasonalweather.build_metadata import build_info as metadata
 from seasonalweather.control import OrchestratorControl
 from seasonalweather.swwp.messages import Register
 from tools import build_interface
@@ -37,6 +40,54 @@ def test_build_info_is_deterministic_for_controlled_inputs() -> None:
     assert first.to_json() == second.to_json()
     assert first.build_identity.endswith("-dirty") is first.dirty_tree
     assert first.to_dict()["build_identity"] == first.build_identity
+
+
+def test_stamp_captures_invoking_environment_without_changing_source_identity(tmp_path, monkeypatch) -> None:
+    def fake_tool_version(command: tuple[str, ...]) -> str | None:
+        return "buildx v1.2.3" if command == ("docker", "buildx", "version") else None
+
+    monkeypatch.setattr(metadata.platform, "node", lambda: "build-runner")
+    monkeypatch.setattr(metadata.platform, "release", lambda: "6.12.0-build")
+    monkeypatch.setattr(metadata, "_tool_version", fake_tool_version)
+    path = tmp_path / "build-info.json"
+    args = ["--output", str(path), "--repo-root", str(ROOT), "--source-date-epoch", "1700000000"]
+    before = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    assert metadata.main(args) == 0
+    stamped = load_build_info(path)
+    environment = stamped.build_environment
+    assert environment is not None
+    assert environment.hostname == "build-runner"
+    assert environment.kernel == "6.12.0-build"
+    assert before <= dt.datetime.fromisoformat(environment.build_date) <= dt.datetime.now(dt.UTC)
+    assert dict(environment.tools) == {"python": metadata.platform.python_version(), "buildx": "buildx v1.2.3"}
+    forwarded = _controlled_environment(stamped)["SW_BUILD_ENVIRONMENT"]
+    assert json.loads(forwarded) == environment.to_dict()
+
+    assert metadata.main([*args, "--no-build-environment"]) == 0
+    source_only = load_build_info(path)
+    assert source_only.build_environment is None
+    assert stamped.build_source_timestamp == "2023-11-14T22:13:20Z"
+    assert stamped.build_id == source_only.build_id
+    assert stamped.build_identity == source_only.build_identity
+    assert "build_environment" not in source_only.to_dict()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("build_date", "yesterday"), ("hostname", 42), ("tools", {"arbitrary": "v1"})],
+)
+def test_build_info_rejects_malformed_environment(field: str, value: object) -> None:
+    payload = _info().to_dict()
+    environment: dict[str, object] = {
+        "hostname": "runner",
+        "kernel": "6.12.0",
+        "build_date": "2026-12-01T01:02:03Z",
+        "tools": {"git": "git version 2.52"},
+    }
+    environment[field] = value
+    payload["build_environment"] = environment
+    with pytest.raises(BuildInfoError):
+        BuildInfo.from_dict(payload)
 
 
 def test_build_metadata_import_does_not_load_validation_pipeline() -> None:
@@ -98,6 +149,7 @@ def test_bake_environment_contains_only_controlled_identity_inputs(monkeypatch) 
         "SW_GIT_DESCRIBE",
         "SW_DIRTY_TREE",
         "SW_BUILD_SOURCE_TIMESTAMP",
+        "SW_BUILD_ENVIRONMENT",
         "SW_SOURCE_DATE_EPOCH",
         "SW_IMAGE_PROFILE",
         "SW_TARGET_PLATFORM",

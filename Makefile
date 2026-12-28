@@ -3,6 +3,7 @@
 PYTHON ?= $(if $(wildcard .venv/bin/python),./.venv/bin/python,python3)
 BUILD_INFO ?= build/build-info.json
 BUILD_PROFILE ?= source
+BUILD_ENVIRONMENT ?= 1
 TARGET_PLATFORM ?= unknown
 PYTEST_XDIST_ARGS ?= -n 4 --dist=loadfile
 
@@ -103,7 +104,8 @@ build-info:
 		--profile "$(BUILD_PROFILE)" \
 		--target-platform "$(TARGET_PLATFORM)" \
 		$(if $(SOURCE_DATE_EPOCH),--source-date-epoch "$(SOURCE_DATE_EPOCH)") \
-		$(if $(BUILD_ID),--build-id "$(BUILD_ID)")
+		$(if $(BUILD_ID),--build-id "$(BUILD_ID)") \
+		$(if $(filter 0,$(BUILD_ENVIRONMENT)),--no-build-environment)
 
 version:
 	$(PYTHON) -m seasonalweather version --json

@@ -13,6 +13,7 @@ variable "SW_GIT_COMMIT" { default = "unknown" }
 variable "SW_GIT_DESCRIBE" { default = "source" }
 variable "SW_DIRTY_TREE" { default = "false" }
 variable "SW_BUILD_SOURCE_TIMESTAMP" { default = "" }
+variable "SW_BUILD_ENVIRONMENT" { default = "" }
 variable "SW_SOURCE_DATE_EPOCH" { default = "" }
 variable "SW_IMAGE_PROFILE" { default = "source" }
 variable "SW_TARGET_PLATFORM" { default = "unknown" }
@@ -50,6 +51,7 @@ target "common" {
     SW_GIT_DESCRIBE = SW_GIT_DESCRIBE
     SW_DIRTY_TREE = SW_DIRTY_TREE
     SW_BUILD_SOURCE_TIMESTAMP = SW_BUILD_SOURCE_TIMESTAMP
+    SW_BUILD_ENVIRONMENT = SW_BUILD_ENVIRONMENT
     SW_SOURCE_DATE_EPOCH = SW_SOURCE_DATE_EPOCH
     SW_IMAGE_PROFILE = SW_IMAGE_PROFILE
     SW_TARGET_PLATFORM = SW_TARGET_PLATFORM

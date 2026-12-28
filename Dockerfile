@@ -116,12 +116,15 @@ ENV SW_PROJECT="${SW_PROJECT}" \
     SW_DIAGNOSTIC_CATALOG_VERSION="${SW_DIAGNOSTIC_CATALOG_VERSION}" \
     SW_CAPABILITY_MANIFEST_VERSION="${SW_CAPABILITY_MANIFEST_VERSION}"
 
+ARG SW_BUILD_ENVIRONMENT=""
 RUN mkdir -p /usr/share/seasonalweather \
     && python - <<'PY'
+import json
 import os
 from pathlib import Path
 
 from seasonalweather.build_metadata import BuildInfo
+from seasonalweather.build_metadata.build_info import BuildEnvironment
 
 
 def versions(name: str) -> tuple[int, ...]:
@@ -155,6 +158,7 @@ info = BuildInfo(
     diagnostic_schema_version=int(os.environ["SW_DIAGNOSTIC_SCHEMA_VERSION"]),
     diagnostic_catalog_version=int(os.environ["SW_DIAGNOSTIC_CATALOG_VERSION"]),
     capability_manifest_version=int(os.environ["SW_CAPABILITY_MANIFEST_VERSION"]),
+    build_environment=BuildEnvironment.from_dict(json.loads(os.environ["SW_BUILD_ENVIRONMENT"] or "null")),
 )
 Path("/usr/share/seasonalweather/build-info.json").write_text(info.to_json() + "\n", encoding="utf-8")
 PY

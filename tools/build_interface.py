@@ -86,6 +86,11 @@ def _controlled_environment(
         "SW_DIAGNOSTIC_CATALOG_VERSION": str(info.diagnostic_catalog_version),
         "SW_CAPABILITY_MANIFEST_VERSION": str(info.capability_manifest_version),
     }
+    environment["SW_BUILD_ENVIRONMENT"] = (
+        json.dumps(info.build_environment.to_dict(), sort_keys=True, separators=(",", ":"))
+        if info.build_environment is not None
+        else ""
+    )
     transport = docker_environment or {}
     environment.update({key: transport[key] for key in DOCKER_ENVIRONMENT_KEYS if key in transport})
     environment.update({key: os.environ[key] for key in BUILD_CACHE_ENVIRONMENT_KEYS if key in os.environ})

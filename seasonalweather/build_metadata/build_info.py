@@ -9,9 +9,10 @@ import json
 import os
 import platform
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from subprocess import SubprocessError, run
+from typing import cast
 
 from .. import __version__
 from ..capabilities.manifest import MANIFEST_SCHEMA_VERSION
@@ -30,6 +31,17 @@ BUILD_ID_ENV = "SEASONALWEATHER_BUILD_ID"
 SOURCE_DATE_EPOCH_ENV = "SOURCE_DATE_EPOCH"
 _PROJECT = "seasonalweather"
 _MAX_TEXT = 256
+_BUILD_TOOLS = {
+    "buildx": ("docker", "buildx", "version"),
+    "cargo": ("cargo", "--version"),
+    "cc": ("cc", "--version"),
+    "docker": ("docker", "--version"),
+    "git": ("git", "--version"),
+    "make": ("make", "--version"),
+    "rustc": ("rustc", "--version"),
+    "uv": ("uv", "--version"),
+}
+_BUILD_ENVIRONMENT_FIELDS = {"hostname", "kernel", "build_date", "tools"}
 
 
 class BuildInfoError(ValueError):
@@ -94,6 +106,84 @@ def _utc_timestamp(epoch: int) -> str:
 
 
 @dataclass(frozen=True)
+class BuildEnvironment:
+    hostname: str | None
+    kernel: str | None
+    build_date: str
+    tools: tuple[tuple[str, str], ...]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "hostname": self.hostname,
+            "kernel": self.kernel,
+            "build_date": self.build_date,
+            "tools": dict(self.tools),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: object) -> BuildEnvironment | None:
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise BuildInfoError("build_environment must be an object")
+        fields = cast(Mapping[object, object], raw)
+        if set(fields) != _BUILD_ENVIRONMENT_FIELDS:
+            raise BuildInfoError("build_environment fields are not exact")
+        return cls(
+            hostname=_bounded_optional_text(fields["hostname"], name="hostname"),
+            kernel=_bounded_optional_text(fields["kernel"], name="kernel"),
+            build_date=_build_date(fields["build_date"]),
+            tools=_build_tools(fields["tools"]),
+        )
+
+
+def _build_date(raw: object) -> str:
+    value = _bounded_text(raw, name="build_date")
+    pattern = "%Y-%m-%dT%H:%M:%SZ"
+    try:
+        normalized = dt.datetime.strptime(value, pattern).strftime(pattern)
+    except ValueError as exc:
+        raise BuildInfoError("build_date must be a UTC timestamp") from exc
+    if value != normalized:
+        raise BuildInfoError("build_date must be a UTC timestamp")
+    return value
+
+
+def _build_tools(raw: object) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, dict):
+        raise BuildInfoError("build_environment tools must be an object")
+    tools: list[tuple[str, str]] = []
+    for name, version in cast(Mapping[object, object], raw).items():
+        if not isinstance(name, str) or (name != "python" and name not in _BUILD_TOOLS):
+            raise BuildInfoError("build_environment tools are not allowlisted")
+        tools.append((name, _bounded_text(version, name=name)))
+    return tuple(sorted(tools))
+
+
+def _tool_version(command: tuple[str, ...]) -> str | None:
+    output = _run_command(command, timeout=2)
+    return _observed_text(output.partition("\n")[0].strip()) if output else None
+
+
+def _observed_text(value: str) -> str | None:
+    return value[:_MAX_TEXT] if value and value.isprintable() else None
+
+
+def _collect_build_environment() -> BuildEnvironment:
+    build_date = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    tools = {"python": platform.python_version()}
+    for name, command in _BUILD_TOOLS.items():
+        if (version := _tool_version(command)) is not None:
+            tools[name] = version
+    return BuildEnvironment(
+        hostname=_observed_text(platform.node()),
+        kernel=_observed_text(platform.release()),
+        build_date=build_date,
+        tools=tuple(sorted(tools.items())),
+    )
+
+
+@dataclass(frozen=True)
 class BuildInfo:
     """Immutable build identity shared by every runtime identity surface."""
 
@@ -117,6 +207,7 @@ class BuildInfo:
     diagnostic_schema_version: int
     diagnostic_catalog_version: int
     capability_manifest_version: int
+    build_environment: BuildEnvironment | None = None
 
     def __post_init__(self) -> None:
         if self.schema_version != BUILD_INFO_SCHEMA_VERSION:
@@ -142,7 +233,7 @@ class BuildInfo:
         return f"{self.project}-{self.software_version}-{self.git_commit[:12]}{suffix}"
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        values: dict[str, object] = {
             "schema_version": self.schema_version,
             "project": self.project,
             "software_version": self.software_version,
@@ -168,6 +259,9 @@ class BuildInfo:
             "diagnostic_catalog_version": self.diagnostic_catalog_version,
             "capability_manifest_version": self.capability_manifest_version,
         }
+        if self.build_environment is not None:
+            values["build_environment"] = self.build_environment.to_dict()
+        return values
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=True, sort_keys=True, separators=(",", ":"))
@@ -218,7 +312,7 @@ class BuildInfo:
             "diagnostic_catalog_version",
             "capability_manifest_version",
         }
-        if set(raw) != expected:
+        if set(raw) - {"build_environment"} != expected:
             raise BuildInfoError("build-info fields are not exact")
         dirty_tree = raw["dirty_tree"]
         if type(dirty_tree) is not bool:
@@ -254,6 +348,7 @@ class BuildInfo:
             capability_manifest_version=_bounded_int(
                 raw["capability_manifest_version"], name="capability_manifest_version"
             ),
+            build_environment=BuildEnvironment.from_dict(raw.get("build_environment")),
         )
         if raw["build_identity"] != info.build_identity:
             raise BuildInfoError("build_identity contradicts the build metadata")
@@ -299,19 +394,16 @@ def _validate_schema_versions(info: BuildInfo) -> None:
             raise BuildInfoError(f"{name} must be a bounded positive integer")
 
 
-def _run_git(repo_root: Path, *args: str) -> str | None:
+def _run_command(command: tuple[str, ...], *, timeout: int) -> str | None:
     try:
-        result = run(
-            ("git", "-C", str(repo_root), *args),
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
+        result = run(command, check=True, capture_output=True, text=True, errors="replace", timeout=timeout)
     except (OSError, SubprocessError):
         return None
-    value = result.stdout.strip()
-    return value if value else None
+    return result.stdout.strip() or None
+
+
+def _run_git(repo_root: Path, *args: str) -> str | None:
+    return _run_command(("git", "-C", str(repo_root), *args), timeout=5)
 
 
 def _git_metadata(repo_root: Path) -> tuple[str, str, bool, int | None]:
@@ -491,6 +583,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--target-platform", default="unknown")
     parser.add_argument("--source-date-epoch")
     parser.add_argument("--build-id")
+    parser.add_argument("--no-build-environment", action="store_true")
     parser.add_argument("--json", action="store_true", dest="machine_readable")
     return parser
 
@@ -507,6 +600,8 @@ def main(argv: list[str] | None = None) -> int:
         source_date_epoch=args.source_date_epoch,
         build_id=args.build_id,
     )
+    if not args.no_build_environment:
+        info = replace(info, build_environment=_collect_build_environment())
     args.output.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.output.with_name(f".{args.output.name}.tmp-{os.getpid()}")
     temporary.write_text(info.to_json() + "\n", encoding="utf-8")
