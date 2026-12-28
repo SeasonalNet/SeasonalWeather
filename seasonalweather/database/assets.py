@@ -48,7 +48,6 @@ class AudioAssetRepository:
                 ),
             )
 
-
     def list_live_assets(self, now_iso: str) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
             rows = conn.execute(

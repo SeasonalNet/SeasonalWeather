@@ -12,7 +12,8 @@ seasonalweather worker \
 The same values may be supplied through `SEASONALWEATHER_CONTROLLER_URL`,
 `SEASONALWEATHER_WORKER_ID`, `SEASONALWEATHER_WORKER_INSTANCE_ID`,
 `SEASONALWEATHER_WORKER_EPOCH`, `SEASONALWEATHER_WORKER_SLOTS`,
-`SEASONALWEATHER_WORKER_PROFILE`, and `SEASONALWEATHER_WORKER_INPUT_ROOT`.
+`SEASONALWEATHER_WORKER_PROFILE`, `SEASONALWEATHER_WORKER_INPUT_ROOT`, and
+`SEASONALWEATHER_WORKER_TTS_VOICE`.
 The live connection credential is supplied
 through `--token` or `SEASONALWEATHER_WORKER_TOKEN`; that value is mounted only
 as the worker service's dedicated secret.
@@ -32,9 +33,14 @@ as the worker service's dedicated secret.
 | `maintenance` | `maintenance` | maintenance reconciliation |
 | `development` | `routine`, `maintenance` | all bounded routine and maintenance handler seams |
 
-Each profile emits a complete epoch/digest capability manifest. Dependency
-probes publish unavailable state and zero capacity when a required executable
-is absent. TTS-capable profiles resolve controller-written opaque input
+Each profile emits a complete epoch/digest capability manifest. Set
+`SEASONALWEATHER_WORKER_TTS_VOICE` to the exact voice identifier that the
+worker is configured to support. TTS jobs are assigned only when both the
+engine profile and voice match; an unset voice advertises no TTS voice and
+leaves the worker ineligible for TTS jobs. Compose maps this setting from a
+profile-specific variable (for example, `SEASONALWEATHER_PIPER_TTS_VOICE`).
+Dependency probes publish unavailable state and zero capacity when a required
+executable is absent. TTS-capable profiles resolve controller-written opaque input
 descriptors and execute local synthesis only inside the worker process; all
 other unimplemented profile handlers remain fail-closed. The worker never
 changes controller compatibility or authorization decisions.

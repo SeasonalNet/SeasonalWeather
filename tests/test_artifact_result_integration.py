@@ -56,11 +56,27 @@ def test_routine_worker_wav_commits_after_swwp_round_trip(tmp_path) -> None:
         purpose="routine",
         content_ref=content,
         profile_ref=profile,
+        engine="espeak-ng",
+        voice="en-us",
         generation=0,
         source_identity=None,
         event_identity=None,
         content_identity=None,
     )
+    alert_type, alert_payload, _ = WorkerSynthesisClient._job_request(
+        purpose="alert",
+        content_ref=content,
+        profile_ref=profile,
+        engine="espeak-ng",
+        voice="en-us",
+        generation=0,
+        source_identity="source_alert_0001",
+        event_identity="event_alert_0001",
+        content_identity="content_alert_0001",
+    )
+    assert alert_type is JobType.ALERT_ARTIFACT_GENERATE
+    assert alert_payload["engine"] == "espeak-ng"
+    assert alert_payload["voice"] == "en-us"
     admitted = jobs.admit(job_type=job_type, payload=payload, dedupe_key=dedupe_key, config_generation=0)
     scheduler = JobScheduler(repository, lifecycle, lease_seconds=60, acknowledgment_seconds=10)
     adapter = JobStoreSwwpAdapter(scheduler, repository, artifact_results=composition.results)
@@ -104,6 +120,8 @@ def test_swwp_artifact_result_promotes_then_commits_and_replays(tmp_path) -> Non
         payload={
             "content_ref": "content_00000001",
             "voice_profile_ref": "profile_00000001",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "output_format": "wav",
             "config_generation": 7,
         },

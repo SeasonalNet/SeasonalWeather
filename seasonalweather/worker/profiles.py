@@ -75,7 +75,7 @@ _PROFILES = {
         queues=(QueueClass.ROUTINE,),
         job_types=_ROUTINE_JOBS,
         capabilities=_ROUTINE_CAPABILITIES,
-        tts_profile="standard",
+        tts_profile="espeak-ng",
         required_executables=("ffmpeg", "espeak-ng"),
     ),
     WorkerProfile.PIPER: WorkerProfileSpec(
@@ -175,14 +175,17 @@ def _dependency_available(spec: WorkerProfileSpec) -> bool:
     return True
 
 
-def _capability_parameters(name: str, spec: WorkerProfileSpec) -> dict[str, ParameterValue]:
+def _capability_parameters(name: str, spec: WorkerProfileSpec, tts_voice: str | None) -> dict[str, ParameterValue]:
     if name == "tts.synthesis.v1":
-        return {
+        parameters: dict[str, ParameterValue] = {
             "format": "wav",
             "profiles": spec.tts_profile or "none",
             "sample_rates": (48_000,),
             "max_input_bytes": 65_536,
         }
+        if tts_voice:
+            parameters["voices"] = (tts_voice,)
+        return parameters
     if name == "audio.convert.wav.v1":
         return {"format": "wav", "sample_rates": (48_000,)}
     return {}
@@ -196,6 +199,7 @@ def _capability_record(
     slots: int,
     dependency_available: bool,
     handler_ready: bool,
+    tts_voice: str | None,
 ) -> CapabilityRecord:
     job_restrictions = tuple(
         sorted(
@@ -215,7 +219,7 @@ def _capability_record(
         total_capacity=slots if implemented else 0,
         reported_available=slots if available else 0,
         job_restrictions=job_restrictions,
-        parameters=_capability_parameters(name, spec),
+        parameters=_capability_parameters(name, spec, tts_voice),
         validity_seconds=60,
         observed_at=now,
         published_at=now,
@@ -231,10 +235,15 @@ def capability_manifest(
     handler_ready: bool = False,
     handler_ready_capabilities: frozenset[str] | None = None,
     dependency_probe: Callable[[WorkerProfileSpec], bool] = _dependency_available,
+    tts_voice: str | None = None,
 ) -> CapabilityManifest:
     spec = profile_spec(profile)
     if epoch < 1 or not 1 <= slots <= 128:
         raise ValueError("worker epoch and slots must be positive and bounded")
+    if tts_voice is not None:
+        tts_voice = tts_voice.strip()
+        if not tts_voice or len(tts_voice.encode("utf-8")) > 128:
+            raise ValueError("worker TTS voice must be non-empty and at most 128 UTF-8 bytes")
     observed = (now or dt.datetime.now(dt.UTC)).astimezone(dt.UTC).replace(microsecond=0)
     available = dependency_probe(spec)
     ready_capabilities = handler_ready_capabilities
@@ -246,6 +255,7 @@ def capability_manifest(
             slots=slots,
             dependency_available=available,
             handler_ready=handler_ready if ready_capabilities is None else name in ready_capabilities,
+            tts_voice=tts_voice,
         )
         for name in spec.capabilities
     )
@@ -274,6 +284,7 @@ def registration_for_profile(
     handler_ready_job_types: frozenset[JobType] | None = None,
     handler_ready_capabilities: frozenset[str] | None = None,
     dependency_probe: Callable[[WorkerProfileSpec], bool] = _dependency_available,
+    tts_voice: str | None = None,
 ) -> Register:
     spec = profile_spec(profile)
     info = current_build_info()
@@ -285,6 +296,7 @@ def registration_for_profile(
         handler_ready=handler_ready,
         handler_ready_capabilities=handler_ready_capabilities,
         dependency_probe=dependency_probe,
+        tts_voice=tts_voice,
     )
     executable = frozenset(spec.job_types) if handler_ready_job_types is None else handler_ready_job_types
     supported: dict[JobType, tuple[int, ...]] = {
@@ -293,9 +305,7 @@ def registration_for_profile(
         if job_type in executable
     }
     results: dict[JobType, tuple[int, ...]] = {
-        job_type: (policy_for(job_type).result_schema_version,)
-        for job_type in spec.job_types
-        if job_type in executable
+        job_type: (policy_for(job_type).result_schema_version,) for job_type in spec.job_types if job_type in executable
     }
     return Register(
         worker_id=worker_id,

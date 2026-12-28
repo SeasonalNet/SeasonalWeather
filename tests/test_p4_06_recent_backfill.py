@@ -1,10 +1,11 @@
 import asyncio
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-from seasonalweather.database.nws_backfill import _completed_version, _recover_product
+from seasonalweather.database.nws_backfill import _completed_version, _forecast_resources, _recover_product
 from seasonalweather.database.postgresql_archive import ArchiveOrigin, ArchiveTable
 from seasonalweather.database.recent_backfill import RecoveryResource, archive_snapshot, recover_recent
 
@@ -40,6 +41,50 @@ def test_recovery_retries_then_continues(monkeypatch):
     assert fetch.await_count == 2
     next_fetch.assert_awaited_once()
     save.assert_called_once()
+
+
+def test_forecast_resources_use_zone_identity_not_display_label():
+    api = Mock()
+    api.recovery_json = AsyncMock(return_value={})
+    first = _forecast_resources(api, [("DCZ001", "Washington D.C.")])
+    renamed = _forecast_resources(api, [("DCZ001", "District of Columbia")])
+
+    assert first[0].key == renamed[0].key == "zone:DCZ001"
+    assert first[0].table is ArchiveTable.FORECAST_SNAPSHOTS
+
+    async def exercise():
+        _ = await first[0].fetch()
+        _ = await renamed[0].fetch()
+
+    asyncio.run(exercise())
+    assert [call.args[0] for call in api.recovery_json.await_args_list] == [
+        "zones/forecast/DCZ001/forecast",
+        "zones/forecast/DCZ001/forecast",
+    ]
+
+
+def test_recovery_failure_logs_bounded_structured_context(monkeypatch, caplog):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+
+    class HttpFailure(Exception):
+        response = SimpleNamespace(status_code=404)
+
+    error = RuntimeError("private payload data")
+    error.__cause__ = HttpFailure("private upstream detail")
+    fetch = AsyncMock(side_effect=error)
+    resource = RecoveryResource("zone:DCZ001\nprivate", ArchiveTable.FORECAST_SNAPSHOTS, fetch)
+
+    with caplog.at_level("WARNING", logger="seasonalweather.database.recent_backfill"):
+        asyncio.run(recover_recent(Mock(), [resource]))
+
+    record = caplog.records[-1]
+    assert record.resource_key == "zone:DCZ001private"
+    assert record.archive_table == "forecast_snapshots"
+    assert record.attempt == 2
+    assert record.phase == "fetch"
+    assert record.error_category == "upstream"
+    assert record.error_detail == "RuntimeError>HttpFailure:http_status=404"
+    assert "private payload data" not in record.getMessage()
 
 
 def test_product_checkpoint_is_repaired_from_archive_alias(monkeypatch):

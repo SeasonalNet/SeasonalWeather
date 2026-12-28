@@ -11,6 +11,8 @@ from typing import cast
 from unittest.mock import patch
 
 import pytest
+from slixmpp.jid import JID
+from slixmpp.stanza import Message
 
 from seasonalweather.broadcast.service_runtime import _build_controller_owned_nwws_source, _NwwsQueueSink
 from seasonalweather.database import SeasonalDatabase
@@ -812,6 +814,24 @@ def test_malformed_data_is_dropped_but_duplicate_policy_remains_controller_owned
         await asyncio.wait_for(task, timeout=1.0)
 
     asyncio.run(exercise())
+
+
+def test_real_slixmpp_sender_jid_is_normalized_with_existing_bounds() -> None:
+    message = Message()
+    message["from"] = "NWWS@conference.nwws-oi.weather.gov/diagnostic"
+    message["type"] = "groupchat"
+    message["body"] = PRODUCT
+
+    assert isinstance(message.get("from"), JID)
+    wire = _wire_from_slixmpp_message(message)
+    assert wire.sender == "nwws@conference.nwws-oi.weather.gov/diagnostic"
+
+    oversized = Message()
+    long_domain = ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 60])
+    oversized["from"] = f"nwws@{long_domain}/resource"
+    oversized["body"] = PRODUCT
+    with pytest.raises(NwwsProtocolError, match="from exceeded"):
+        _wire_from_slixmpp_message(oversized)
 
 
 def test_fixture_replay_and_slixmpp_normalization_have_duplicate_parity() -> None:

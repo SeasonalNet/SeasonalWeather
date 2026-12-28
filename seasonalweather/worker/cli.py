@@ -58,6 +58,11 @@ def _parser() -> argparse.ArgumentParser:
         default=os.environ.get("SEASONALWEATHER_WORKER_PROFILE", WorkerProfile.ROUTINE.value),
     )
     parser.add_argument(
+        "--tts-voice",
+        default=os.environ.get("SEASONALWEATHER_WORKER_TTS_VOICE", "").strip() or None,
+        help="voice supported by this worker for engine-aware TTS routing (or SEASONALWEATHER_WORKER_TTS_VOICE)",
+    )
+    parser.add_argument(
         "--health-file",
         default=os.environ.get("SEASONALWEATHER_WORKER_HEALTH_FILE"),
         help="local bounded health record path (or SEASONALWEATHER_WORKER_HEALTH_FILE)",
@@ -159,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         handler_ready_capabilities=frozenset(
             {"tts.synthesis.v1", "audio.alert_artifact.v1"} if handlers.executable_job_types else set()
         ),
+        tts_voice=args.tts_voice,
     )
     session = WorkerSession(
         registration=registration,

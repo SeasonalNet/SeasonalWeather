@@ -212,7 +212,7 @@ _DECLARED_POLICY: dict[tuple[str, ...], ReloadDisposition] = {
     ("ern", "dryrun"): ReloadDisposition.RESTART_REQUIRED,
     ("ern", "enabled"): ReloadDisposition.RESTART_REQUIRED,
     ("ern", "name"): ReloadDisposition.RESTART_REQUIRED,
-    ("ern", "relay", "cooldown_seconds"): ReloadDisposition.RESTART_REQUIRED,
+    ("ern", "relay", "cooldown_seconds"): ReloadDisposition.QUIESCENT,
     ("ern", "relay", "enabled"): ReloadDisposition.RESTART_REQUIRED,
     ("ern", "relay", "events", "*"): ReloadDisposition.RESTART_REQUIRED,
     ("ern", "relay", "min_confidence"): ReloadDisposition.RESTART_REQUIRED,

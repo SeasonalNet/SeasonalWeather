@@ -41,6 +41,8 @@ def test_reload_policy_exhaustively_classifies_current_schema_and_unknown_fails_
     assert {rule.pattern for rule in RULES} == set(ALL_POLICY_PATTERNS)
     assert classify_path(ConfigPath(("dedupe", "ttl_seconds"))).disposition is ReloadDisposition.LIVE
     assert classify_path(ConfigPath(("tts", "voice"))).disposition is ReloadDisposition.QUIESCENT
+    assert classify_path(ConfigPath(("ern", "relay", "cooldown_seconds"))).disposition is ReloadDisposition.QUIESCENT
+    assert classify_path(ConfigPath(("ipaws", "ern_dedup_ttl_seconds"))).disposition is ReloadDisposition.QUIESCENT
     assert classify_path(ConfigPath(("database", "path"))).disposition is ReloadDisposition.RESTART_REQUIRED
     with pytest.raises(UnclassifiedPathError):
         classify_path(ConfigPath(("future", "unclassified")))

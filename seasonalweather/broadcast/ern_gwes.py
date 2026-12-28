@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
 import json
 import logging
 import os
 import shutil
 import sys
+from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence, Tuple
 
 from ..diagnostics.bindings import FOUNDATION_CODES
 from ..same.locations import (
@@ -18,7 +18,6 @@ from ..same.locations import (
     normalize_same_allow_set,
     same_locations_intersect_service_area,
 )
-
 
 log = logging.getLogger("seasonalweather")
 
@@ -29,17 +28,18 @@ class ErnSameEvent:
     Event emitted when SAME is decoded from an ERN/JON (or similar) node stream.
     This is intentionally narrow: we only carry decoded SAME header/EOM.
     """
+
     kind: str  # "header" or "eom"
     text: str
     confidence: float
     start_seconds: float
 
-    org: Optional[str] = None
-    event: Optional[str] = None
-    locations: Tuple[str, ...] = ()
-    tttt: Optional[str] = None
-    jjjhhmm: Optional[str] = None
-    sender: Optional[str] = None
+    org: str | None = None
+    event: str | None = None
+    locations: tuple[str, ...] = ()
+    tttt: str | None = None
+    jjjhhmm: str | None = None
+    sender: str | None = None
 
     source: str = "ERN"
     url: str = ""
@@ -160,7 +160,7 @@ class ErnGwesMonitor:
     def __init__(
         self,
         *,
-        out_queue: "asyncio.Queue[ErnSameEvent]",
+        out_queue: asyncio.Queue[ErnSameEvent],
         same_fips_allow: Sequence[str],
         url: str,
         sample_rate: int = 48000,
@@ -203,7 +203,9 @@ class ErnGwesMonitor:
         )
 
     def _service_area_hit(self, locs: Sequence[str], event_code: str | None = None) -> bool:
-        if any(is_national_same_location(location) for location in locs) and not is_national_scope_event_code(event_code):
+        if any(is_national_same_location(location) for location in locs) and not is_national_scope_event_code(
+            event_code
+        ):
             locs = tuple(location for location in locs if not is_national_same_location(location))
         if not locs:
             return False
@@ -217,7 +219,7 @@ class ErnGwesMonitor:
             event_code=event_code,
         )
 
-    def _parse_jsonl_line(self, line: str) -> Optional[ErnSameEvent]:
+    def _parse_jsonl_line(self, line: str) -> ErnSameEvent | None:
         try:
             obj = json.loads(line)
         except Exception:

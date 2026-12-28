@@ -4,9 +4,7 @@ from seasonalweather.tts.tts import clean_for_tts, normalize_nws_dual_time_zones
 def test_normalize_nws_spoken_times_adds_colons_to_compact_local_times() -> None:
     text = "At 651 PM EDT, storms remain in effect until 700 PM EDT."
 
-    assert normalize_nws_spoken_times(text) == (
-        "At 6:51 PM EDT, storms remain in effect until 7:00 PM EDT."
-    )
+    assert normalize_nws_spoken_times(text) == ("At 6:51 PM EDT, storms remain in effect until 7:00 PM EDT.")
 
 
 def test_normalize_nws_spoken_times_handles_noon_midnight_style_hours() -> None:
@@ -55,15 +53,9 @@ MPS
 
 
 def test_clean_for_tts_sentence_cases_svs_headline_and_expands_saint() -> None:
-    text = (
-        "...THE SEVERE THUNDERSTORM WARNING FOR NORTH CENTRAL ST. MARYS "
-        "WILL EXPIRE AT 800 PM EDT..."
-    )
+    text = "...THE SEVERE THUNDERSTORM WARNING FOR NORTH CENTRAL ST. MARYS WILL EXPIRE AT 800 PM EDT..."
 
     spoken = clean_for_tts(text)
 
-    assert spoken == (
-        "The severe thunderstorm warning for north central Saint Marys "
-        "will expire at 8:00 PM EDT."
-    )
+    assert spoken == ("The severe thunderstorm warning for north central Saint Marys will expire at 8:00 PM EDT.")
     assert " AT " not in spoken

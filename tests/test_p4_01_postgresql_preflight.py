@@ -13,6 +13,7 @@ import pytest
 from seasonalweather.config import load_config
 from seasonalweather.database import SeasonalDatabase
 from seasonalweather.database.postgresql import (
+    PostgresConnection,
     PostgresConnector,
     PostgresPreflight,
     PostgresPreflightState,
@@ -43,7 +44,7 @@ class _Connection:
         *,
         postgis=True,
         spatial_reference=True,
-        ownership=("seasonal", "seasonal"),
+        ownership=("seasonal", "seasonal", False),
         privileges=(True, True, True),
         ssl_in_use=True,
         server_epoch=1_753_000_000.0,
@@ -257,10 +258,10 @@ def test_postgis_preflight_diagnostic(monkeypatch, postgis, spatial_reference, c
 @pytest.mark.parametrize(
     ("ownership", "privileges", "check_name", "code"),
     [
-        (("other-role", "current-role"), (True, True, True), "schema_ownership", "SWDB6001"),
-        (("current-role", "current-role"), (True, False, True), "privileges", "SWDB6001"),
+        (("other-role", "current-role", False), (True, True, True), "schema_ownership", "SWDB6001"),
+        (("current-role", "current-role", False), (True, False, True), "privileges", "SWDB6001"),
         ((), (True, True, True), "schema_ownership", "SWDB3001"),
-        (("current-role", "current-role"), (True, None, True), "privileges", "SWDB3001"),
+        (("current-role", "current-role", False), (True, None, True), "privileges", "SWDB3001"),
     ],
 )
 def test_preflight_authorization_probes(monkeypatch, ownership, privileges, check_name, code):
@@ -283,6 +284,16 @@ def test_preflight_authorization_probes(monkeypatch, ownership, privileges, chec
     assert [call["code"] for call in sink.calls] == [code]
     assert "other-role" not in repr((result, sink.calls))
     assert "current-role" not in repr((result, sink.calls))
+
+
+def test_database_owner_is_effective_owner_of_pg_database_owner_schema():
+    from seasonalweather.database.postgresql import _ownership_check
+
+    connection = _Connection(ownership=("pg_database_owner", "seasonal", True))
+
+    assert _ownership_check(cast(PostgresConnection, cast(object, connection)), "public") == (
+        "Configured schema ownership is valid."
+    )
 
 
 @pytest.mark.parametrize(

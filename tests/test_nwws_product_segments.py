@@ -118,11 +118,15 @@ def test_partial_can_con_script_says_cancelled_and_remains_in_effect():
     script = build_nwws_partial_cancel_script("Severe Thunderstorm Warning", segments)
 
     assert "has been cancelled for the following areas: Morgan WV; Hampshire WV" not in script
-    assert "The severe thunderstorm warning for southeastern morgan and southeastern hampshire counties is cancelled." in script
+    assert (
+        "The severe thunderstorm warning for southeastern morgan and southeastern hampshire counties is cancelled."
+        in script
+    )
     assert "A severe thunderstorm warning remains in effect until 700 PM EDT" in script
     assert "The Severe Thunderstorm Warning remains in effect" not in script
     assert "Locations impacted include: Winchester, Martinsburg" in script
     assert "End of message." not in script
+
 
 KCTP_PARTIAL_CAN_CON_SVS = """930
 WWUS51 KCTP 201726
@@ -203,7 +207,6 @@ def test_partial_can_con_svs_preserves_sentence_boundaries_and_skips_labels():
     assert "Stay inside a well built structure and keep away from windows." in script
 
 
-
 FLS_CAN_FA_W = """147
 WGUS81 KLWX 271737
 FLSLWX
@@ -252,6 +255,7 @@ def test_fls_terminal_cancel_keeps_scoped_cancellation_prose():
     assert "Please continue to heed remaining road closures" in script
     assert "Flood warning is cancelled.\nThe Flood Warning is cancelled" not in script
     assert "End of message." not in script
+
 
 EXP_SVS = """246
 WWUS51 KLWX 201855
@@ -386,6 +390,7 @@ def test_wrapped_lifecycle_headline_stays_sentence_cased_through_paul_vtml() -> 
     assert "SOUTHWESTERN PAGE" not in rendered.script
     assert "will expire at 600 PM EDT" in rendered.script
     assert " AT " not in paul_input
+
 
 KLWX_CON_SVS = """435
 WWUS51 KLWX 201903
@@ -534,7 +539,10 @@ def test_partial_can_con_klwx_preserves_nws_headlines_and_locations():
     assert "CANCELLED..." not in script
     assert "The severe thunderstorm warning for southeastern clarke county is cancelled." in script
     assert "The Severe Thunderstorm Warning has been cancelled for the following areas" not in script
-    assert "A severe thunderstorm warning remains in effect until 445 PM EDT for central loudoun and north central fauquier counties." in script
+    assert (
+        "A severe thunderstorm warning remains in effect until 445 PM EDT for central loudoun and north central fauquier counties."
+        in script
+    )
     assert "The Severe Thunderstorm Warning remains in effect until 445 PM EDT for the following areas" not in script
     assert "Locations impacted include: Leesburg, Broadlands" in script
     assert "For your protection move to an interior room" in script

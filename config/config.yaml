@@ -368,13 +368,17 @@ cap:
     enabled: true
     severities: ["Severe", "Extreme"]
     events: []                 # empty = match all events of qualifying severity
-    cooldown_seconds: 180
+    cooldown_seconds: 180  # Legacy; ignored, retained for config compatibility.
   voice:
     enabled: true              # voice-only interruption (no SAME/tone/EOM) for low-severity
     events:
       - "Special Weather Statement"
       - "Freeze Watch"            # native FZA classification; voice-only by default
-    cooldown_seconds: 600
+    cooldown_seconds: 600  # Legacy; ignored, retained for config compatibility.
+
+# Cross-source semantic dedupe for late ERN echoes of authoritative alerts
+ipaws:
+  ern_dedup_ttl_seconds: 360
 
 # ERN/JON GWES-ERN Level-3 source monitoring
 ern:
@@ -445,7 +449,8 @@ ern:
       - WSA
       - WSW
     min_confidence: 0.79
-    cooldown_seconds: 300
+    # Legacy fallback for ipaws.ern_dedup_ttl_seconds.
+    cooldown_seconds: 360
     senders: []                 # empty = accept any sender; e.g. ["WJON", "WJONIP"]
 
 # samedec decoder subprocess settings (used by ern_gwes when samedec backend is active)

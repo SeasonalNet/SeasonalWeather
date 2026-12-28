@@ -32,7 +32,10 @@ class Ui:
             self.tool = "whiptail"
             print("[/]: using whiptail Terminal User Interface", file=sys.stderr)
         else:
-            print("[/]: dialog/whiptail not found, falling back to stdout/stdin and disabling Terminal User Interface", file=sys.stderr)
+            print(
+                "[/]: dialog/whiptail not found, falling back to stdout/stdin and disabling Terminal User Interface",
+                file=sys.stderr,
+            )
             if tui in {"1", "always", "required"}:
                 raise SystemExit("--tui was requested, but neither dialog nor whiptail is installed")
 
@@ -42,10 +45,35 @@ class Ui:
             for value, label in items:
                 args.extend([value, label])
             if self.tool == "dialog":
-                cmd = ["dialog", "--stdout", "--title", "SeasonalWeather configure", "--default-item", default, "--menu", title, "18", "78", "9", *args]
+                cmd = [
+                    "dialog",
+                    "--stdout",
+                    "--title",
+                    "SeasonalWeather configure",
+                    "--default-item",
+                    default,
+                    "--menu",
+                    title,
+                    "18",
+                    "78",
+                    "9",
+                    *args,
+                ]
                 proc = subprocess.run(cmd, text=True, stdout=subprocess.PIPE)
             else:
-                cmd = ["whiptail", "--title", "SeasonalWeather configure", "--default-item", default, "--menu", title, "18", "78", "9", *args]
+                cmd = [
+                    "whiptail",
+                    "--title",
+                    "SeasonalWeather configure",
+                    "--default-item",
+                    default,
+                    "--menu",
+                    title,
+                    "18",
+                    "78",
+                    "9",
+                    *args,
+                ]
                 proc = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 # whiptail writes the selection to stderr.
                 proc.stdout = proc.stderr
@@ -72,7 +100,17 @@ class Ui:
     def input(self, prompt: str, *, default: str = "") -> str:
         if self.tool in {"dialog", "whiptail"}:
             if self.tool == "dialog":
-                cmd = ["dialog", "--stdout", "--title", "SeasonalWeather configure", "--inputbox", prompt, "9", "78", default]
+                cmd = [
+                    "dialog",
+                    "--stdout",
+                    "--title",
+                    "SeasonalWeather configure",
+                    "--inputbox",
+                    prompt,
+                    "9",
+                    "78",
+                    default,
+                ]
                 proc = subprocess.run(cmd, text=True, stdout=subprocess.PIPE)
             else:
                 cmd = ["whiptail", "--title", "SeasonalWeather configure", "--inputbox", prompt, "9", "78", default]
@@ -156,9 +194,7 @@ def validate_candidate(path: Path) -> None:
     # placeholders when the operator has not filled seasonalweather.env yet.
     environment = dict(os.environ)
     environment.setdefault("ICECAST_SOURCE_PASSWORD", "validation-source")
-    if not environment.get("SEASONAL_API_TOKEN") and not environment.get(
-        "SEASONAL_API_TOKENS_JSON"
-    ):
+    if not environment.get("SEASONAL_API_TOKEN") and not environment.get("SEASONAL_API_TOKENS_JSON"):
         environment["SEASONAL_API_TOKEN"] = os.urandom(24).hex()
     try:
         from seasonalweather.configuration.loader import load_runtime_config
@@ -212,8 +248,16 @@ def configure(
     apply_profile(out, profile)
 
     _set(out, "station.name", ui.input("Station name", default=str(_get(out, "station.name", "SeasonalWeather"))))
-    _set(out, "station.service_area_name", ui.input("Spoken service area name", default=str(_get(out, "station.service_area_name", "your service area"))))
-    _set(out, "station.timezone", ui.input("IANA timezone", default=str(_get(out, "station.timezone", "America/New_York"))))
+    _set(
+        out,
+        "station.service_area_name",
+        ui.input("Spoken service area name", default=str(_get(out, "station.service_area_name", "your service area"))),
+    )
+    _set(
+        out,
+        "station.timezone",
+        ui.input("IANA timezone", default=str(_get(out, "station.timezone", "America/New_York"))),
+    )
 
     deployment = ui.menu(
         "Deployment type",
@@ -242,7 +286,11 @@ def configure(
     )
     _set(out, "tts.backend", tts_backend)
     _set(out, "tts.voice", ui.input("TTS voice", default=str(_get(out, "tts.voice", "9"))))
-    _set(out, "tts.rate_wpm", _safe_int(ui.input("TTS rate words per minute", default=str(_get(out, "tts.rate_wpm", 165))), 165))
+    _set(
+        out,
+        "tts.rate_wpm",
+        _safe_int(ui.input("TTS rate words per minute", default=str(_get(out, "tts.rate_wpm", 165))), 165),
+    )
 
     color = ui.menu(
         "Runtime log color mode",
@@ -259,11 +307,21 @@ def configure(
     wfos = ui.input("Allowed WFOs, comma-separated", default=",".join(_get(out, "nwws.allowed_wfos", []) or []))
     _set(out, "nwws.allowed_wfos", _csv(wfos))
 
-    obs = ui.input("Observation stations, comma-separated", default=",".join(_get(out, "observations.stations", []) or []))
+    obs = ui.input(
+        "Observation stations, comma-separated", default=",".join(_get(out, "observations.stations", []) or [])
+    )
     _set(out, "observations.stations", _csv(obs))
 
-    _set(out, "stream.icecast_mount", ui.input("Icecast mount", default=str(_get(out, "stream.icecast_mount", "/seasonalweather.ogg"))))
-    _set(out, "api.allow_remote", ui.yesno("Allow API listener on remote interfaces?", default=bool(_get(out, "api.allow_remote", False))))
+    _set(
+        out,
+        "stream.icecast_mount",
+        ui.input("Icecast mount", default=str(_get(out, "stream.icecast_mount", "/seasonalweather.ogg"))),
+    )
+    _set(
+        out,
+        "api.allow_remote",
+        ui.yesno("Allow API listener on remote interfaces?", default=bool(_get(out, "api.allow_remote", False))),
+    )
 
     return out
 
@@ -276,17 +334,23 @@ def write_yaml(path: Path, data: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate or apply a SeasonalWeather config.yaml candidate.")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="existing config to use as input")
-    parser.add_argument("--template", type=Path, default=REPO_TEMPLATE, help="template used when --config does not exist")
+    parser.add_argument(
+        "--template", type=Path, default=REPO_TEMPLATE, help="template used when --config does not exist"
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="candidate config output path")
     parser.add_argument("--apply", action="store_true", help="backup --config and replace it with the candidate")
-    parser.add_argument("--print", dest="print_config", action="store_true", help="print generated YAML to stdout instead of writing")
+    parser.add_argument(
+        "--print", dest="print_config", action="store_true", help="print generated YAML to stdout instead of writing"
+    )
     parser.add_argument(
         "--profile",
         choices=["advanced", "minimal-lab", "standard", "voicetext-paul", "dectalk"],
         default=os.environ.get("SEASONAL_CONFIGURE_PROFILE"),
         help="configuration profile to apply without prompting",
     )
-    parser.add_argument("--tui", choices=["auto", "always", "never", "0", "1"], default=os.environ.get("SEASONAL_CONFIGURE_TUI", "auto"))
+    parser.add_argument(
+        "--tui", choices=["auto", "always", "never", "0", "1"], default=os.environ.get("SEASONAL_CONFIGURE_TUI", "auto")
+    )
     args = parser.parse_args(argv)
 
     config_exists = args.config.exists()

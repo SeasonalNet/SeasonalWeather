@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING
 
 from ..job_store.models import ResultCommitReceipt
 from ..jobs.contracts import JobRecord
-from ..jobs.policies import ExecutorClass, JobType, QueueClass
+from ..jobs.policies import CapabilityRequirement, ExecutorClass, JobType, QueueClass
 from ..jobs.registry import policy_for
+from ..jobs.schemas import AlertArtifactPayloadV1, TtsSynthesisPayloadV1
 from ..observability.worker_metrics import worker_event
 from ..swwp.adapter import JobStoreSwwpAdapter
 from ..swwp.messages import (
@@ -30,6 +31,35 @@ from .registry import CapabilityRegistry, WorkerCapabilitySnapshot
 
 if TYPE_CHECKING:
     from ..observability.metrics import MetricsRegistry
+
+
+def _requirements_for_job(job: JobRecord) -> tuple[CapabilityRequirement, ...]:
+    policy = policy_for(job.job_type)
+    if job.job_type not in {JobType.TTS_SYNTHESIZE, JobType.ALERT_ARTIFACT_GENERATE}:
+        return policy.capabilities
+    payload_schema = TtsSynthesisPayloadV1 if job.job_type is JobType.TTS_SYNTHESIZE else AlertArtifactPayloadV1
+    try:
+        payload = payload_schema.model_validate(job.payload)
+    except ValueError:
+        # Legacy or malformed durable jobs lack trustworthy engine/voice identity.
+        # Keep them unleaseable instead of crashing the scheduler or guessing.
+        tts_requirement = CapabilityRequirement(
+            name="tts.synthesis.v1",
+            parameters={"format": "wav", "profiles": "", "voices": ""},
+        )
+    else:
+        engine_profile = payload.engine.strip().lower().replace("_", "-")
+        voice = payload.voice.strip()
+        tts_requirement = CapabilityRequirement(
+            name="tts.synthesis.v1",
+            parameters={"format": "wav", "profiles": engine_profile, "voices": voice},
+        )
+    if job.job_type is JobType.TTS_SYNTHESIZE:
+        return (tts_requirement,)
+    return tuple(
+        tts_requirement if requirement.name == "tts.synthesis.v1" else requirement
+        for requirement in policy.capabilities
+    )
 
 
 def declared_capability_names() -> frozenset[str]:
@@ -212,14 +242,13 @@ class CapabilitySchedulerService:
         *,
         job: JobRecord,
     ) -> tuple[QualificationResult, ...]:
-        policy = policy_for(job.job_type)
         results = [
             qualify(
                 snapshot.qualification_view(),
                 job_type=job.job_type,
                 payload_schema_version=job.payload_schema_version,
                 result_schema_version=job.result_schema_version,
-                requirements=policy.capabilities,
+                requirements=_requirements_for_job(job),
             )
             for snapshot in self.registry.snapshots(self.clock())
         ]
@@ -274,13 +303,12 @@ class CapabilitySchedulerService:
         if job.job_type not in snapshot.authorized_job_types:
             worker_event(self._metrics, "capability_scheduling_rejections", reason="unauthorized")
             return None
-        policy = policy_for(job.job_type)
         result = qualify(
             snapshot.qualification_view(),
             job_type=job.job_type,
             payload_schema_version=job.payload_schema_version,
             result_schema_version=job.result_schema_version,
-            requirements=policy.capabilities,
+            requirements=_requirements_for_job(job),
         )
         self._record_qualification(result)
         return result if result.qualified else None

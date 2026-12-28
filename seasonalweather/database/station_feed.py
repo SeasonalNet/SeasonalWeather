@@ -102,9 +102,7 @@ class StationFeedRepository:
         legacy_name = "CAP restore"
         remove_ids: list[str] = []
         with self.db.transaction() as conn:
-            rows = conn.execute(
-                "SELECT alert_id, payload_json FROM station_feed_alerts"
-            ).fetchall()
+            rows = conn.execute("SELECT alert_id, payload_json FROM station_feed_alerts").fetchall()
             for row in rows:
                 try:
                     payload = json.loads(str(row["payload_json"] or "{}"))

@@ -141,6 +141,36 @@ RULES = (
         ),
     ),
     ValidatorRule(
+        "deprecation.cycle.syn_max_chars_heightened",
+        ValidationStage.DEPRECATION,
+        _contract(
+            "advisory.deprecated",
+            DiagnosticSeverity.DEPRECATION,
+            False,
+            fix="deprecation.cycle.syn_max_chars_heightened",
+        ),
+    ),
+    ValidatorRule(
+        "deprecation.cap.full_cooldown_seconds",
+        ValidationStage.DEPRECATION,
+        _contract(
+            "advisory.deprecated",
+            DiagnosticSeverity.DEPRECATION,
+            False,
+            fix="deprecation.cap.full_cooldown_seconds",
+        ),
+    ),
+    ValidatorRule(
+        "deprecation.cap.voice_cooldown_seconds",
+        ValidationStage.DEPRECATION,
+        _contract(
+            "advisory.deprecated",
+            DiagnosticSeverity.DEPRECATION,
+            False,
+            fix="deprecation.cap.voice_cooldown_seconds",
+        ),
+    ),
+    ValidatorRule(
         "advisory.tts.espeak_ng_alias",
         ValidationStage.ADVISORY,
         _contract(

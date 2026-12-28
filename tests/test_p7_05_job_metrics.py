@@ -66,6 +66,8 @@ def _admit_tts(jobs: DurableJobService, *, content: str = "content_hidden_id", d
         payload={
             "content_ref": content,
             "voice_profile_ref": "profile_hidden_id",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "output_format": "wav",
             "config_generation": 7,
         },

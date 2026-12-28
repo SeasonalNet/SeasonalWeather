@@ -48,6 +48,7 @@ Usage (CLI):
     python -m seasonalweather.same.ugc "VAC059-153-012130-"  # parse a block
     python -m seasonalweather.same.ugc MDC031           # zone → SAME lookup
 """
+
 from __future__ import annotations
 
 import re
@@ -90,19 +91,64 @@ _COUNTY_ZONE_RE = re.compile(r"^([A-Z]{2})C(\d{3})$")
 # ---------------------------------------------------------------------------
 
 STATE_ABBR_TO_FIPS: dict[str, str] = {
-    "AL": "01", "AK": "02", "AZ": "04", "AR": "05", "CA": "06",
-    "CO": "08", "CT": "09", "DE": "10", "DC": "11", "FL": "12",
-    "GA": "13", "HI": "15", "ID": "16", "IL": "17", "IN": "18",
-    "IA": "19", "KS": "20", "KY": "21", "LA": "22", "ME": "23",
-    "MD": "24", "MA": "25", "MI": "26", "MN": "27", "MS": "28",
-    "MO": "29", "MT": "30", "NE": "31", "NV": "32", "NH": "33",
-    "NJ": "34", "NM": "35", "NY": "36", "NC": "37", "ND": "38",
-    "OH": "39", "OK": "40", "OR": "41", "PA": "42", "RI": "44",
-    "SC": "45", "SD": "46", "TN": "47", "TX": "48", "UT": "49",
-    "VT": "50", "VA": "51", "WA": "53", "WV": "54", "WI": "55",
+    "AL": "01",
+    "AK": "02",
+    "AZ": "04",
+    "AR": "05",
+    "CA": "06",
+    "CO": "08",
+    "CT": "09",
+    "DE": "10",
+    "DC": "11",
+    "FL": "12",
+    "GA": "13",
+    "HI": "15",
+    "ID": "16",
+    "IL": "17",
+    "IN": "18",
+    "IA": "19",
+    "KS": "20",
+    "KY": "21",
+    "LA": "22",
+    "ME": "23",
+    "MD": "24",
+    "MA": "25",
+    "MI": "26",
+    "MN": "27",
+    "MS": "28",
+    "MO": "29",
+    "MT": "30",
+    "NE": "31",
+    "NV": "32",
+    "NH": "33",
+    "NJ": "34",
+    "NM": "35",
+    "NY": "36",
+    "NC": "37",
+    "ND": "38",
+    "OH": "39",
+    "OK": "40",
+    "OR": "41",
+    "PA": "42",
+    "RI": "44",
+    "SC": "45",
+    "SD": "46",
+    "TN": "47",
+    "TX": "48",
+    "UT": "49",
+    "VT": "50",
+    "VA": "51",
+    "WA": "53",
+    "WV": "54",
+    "WI": "55",
     "WY": "56",
     # Territories
-    "AS": "60", "GU": "66", "MP": "69", "PR": "72", "UM": "74", "VI": "78",
+    "AS": "60",
+    "GU": "66",
+    "MP": "69",
+    "PR": "72",
+    "UM": "74",
+    "VI": "78",
 }
 
 FIPS_TO_STATE_ABBR: dict[str, str] = {v: k for k, v in STATE_ABBR_TO_FIPS.items()}
@@ -111,6 +157,7 @@ FIPS_TO_STATE_ABBR: dict[str, str] = {v: k for k, v in STATE_ABBR_TO_FIPS.items(
 # ---------------------------------------------------------------------------
 # Data class
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True, slots=True)
 class UGCBlock:
@@ -126,6 +173,7 @@ class UGCBlock:
                          absent, or date is impossible like Feb 30).
         raw:             Flattened (no-whitespace) source UGC block string.
     """
+
     zones: list[str]
     expires_ddhhmm: str
     expires_utc: "datetime | None"
@@ -135,6 +183,7 @@ class UGCBlock:
 # ---------------------------------------------------------------------------
 # Public API — parsing
 # ---------------------------------------------------------------------------
+
 
 def extract_ugc_block(text: str) -> str:
     """
@@ -366,6 +415,7 @@ def parse_ugc_block(text: str, *, reference_utc: "datetime | None" = None) -> "U
 # Public API — FIPS / SAME helpers
 # ---------------------------------------------------------------------------
 
+
 def same_from_county_zone(zone_id: str) -> "str | None":
     """
     Convert a county zone ID directly to a 6-digit SAME FIPS code.
@@ -437,6 +487,7 @@ def fips2_from_same(same6: str) -> "str | None":
 # parsing logic lives here.
 # ---------------------------------------------------------------------------
 
+
 def parse_zonecounty_dbx(path: Path) -> "dict[str, list[str]]":
     """
     Parse an NWS ZoneCounty ``bp*.dbx`` pipe-delimited crosswalk file.
@@ -469,19 +520,19 @@ def parse_zonecounty_dbx(path: Path) -> "dict[str, list[str]]":
                 if len(parts) < 7:
                     continue
 
-                st   = (parts[0] or "").strip().upper()
-                zn   = "".join(ch for ch in (parts[1] or "") if ch.isdigit())
+                st = (parts[0] or "").strip().upper()
+                zn = "".join(ch for ch in (parts[1] or "") if ch.isdigit())
                 fips = "".join(ch for ch in (parts[6] or "") if ch.isdigit())
 
                 if len(st) != 2 or not zn or len(fips) != 5:
                     continue
 
                 ugc_id = f"{st}Z{zn.zfill(3)}"
-                same   = "0" + fips  # SAME = 0 + state2 + county3 = 6 digits
+                same = "0" + fips  # SAME = 0 + state2 + county3 = 6 digits
 
                 if ugc_id not in seen:
                     seen[ugc_id] = set()
-                    out[ugc_id]  = []
+                    out[ugc_id] = []
                 if same not in seen[ugc_id]:
                     seen[ugc_id].add(same)
                     out[ugc_id].append(same)
@@ -515,12 +566,12 @@ def parse_mareas_txt(path: Path) -> "dict[str, list[str]]":
     Lines starting with ``#`` and blank lines are ignored.
     """
     _pipe_alpha = re.compile(r"^[A-Z]{2}$")
-    _pipe_num   = re.compile(r"^\d{5}$")
-    _zone_re    = re.compile(r"\b([A-Z]{3}\d{3})\b")
-    _fips5_re   = re.compile(r"\b(\d{5})\b")
-    _same6_re   = re.compile(r"\b(\d{6})\b")
+    _pipe_num = re.compile(r"^\d{5}$")
+    _zone_re = re.compile(r"\b([A-Z]{3}\d{3})\b")
+    _fips5_re = re.compile(r"\b(\d{5})\b")
+    _same6_re = re.compile(r"\b(\d{6})\b")
 
-    out:  dict[str, list[str]] = {}
+    out: dict[str, list[str]] = {}
     seen: dict[str, set[str]] = {}
 
     def _add(zone: str, same_code: str) -> None:
@@ -529,7 +580,7 @@ def parse_mareas_txt(path: Path) -> "dict[str, list[str]]":
         if len(z) != 6 or len(s) != 6:
             return
         if z not in out:
-            out[z]  = []
+            out[z] = []
             seen[z] = set()
         if s not in seen[z]:
             seen[z].add(s)
@@ -543,12 +594,10 @@ def parse_mareas_txt(path: Path) -> "dict[str, list[str]]":
                     continue
 
                 parts = [p.strip() for p in s0.split("|")]
-                if (len(parts) >= 2
-                        and _pipe_alpha.fullmatch(parts[0].upper())
-                        and _pipe_num.fullmatch(parts[1])):
+                if len(parts) >= 2 and _pipe_alpha.fullmatch(parts[0].upper()) and _pipe_num.fullmatch(parts[1]):
                     # Official NWS pipe format: SSALPHA|SSNUM|NAME|LON|LAT
                     ssalpha = parts[0].upper()
-                    ssnum   = parts[1]
+                    ssnum = parts[1]
                     _add(f"{ssalpha}Z{ssnum[-3:]}", f"0{ssnum}")
                     continue
 
@@ -598,7 +647,7 @@ def _run_tests() -> int:
 
     def check(label: str, got: object, expected: object) -> None:
         nonlocal failures
-        ok = (got == expected)
+        ok = got == expected
         if not ok:
             failures += 1
         results.append((label, ok, f"got={got!r}  expected={expected!r}"))
@@ -607,10 +656,7 @@ def _run_tests() -> int:
     # extract_ugc_block
     # ------------------------------------------------------------------
     svr_product = (
-        "WUUS51 KLWX 012043\n"
-        "SVRLWX\n"
-        "VAC059-153-683-685-012130-\n"
-        "/O.NEW.KLWX.SV.W.0033.260401T2043Z-260401T2130Z/"
+        "WUUS51 KLWX 012043\nSVRLWX\nVAC059-153-683-685-012130-\n/O.NEW.KLWX.SV.W.0033.260401T2043Z-260401T2130Z/"
     )
     check(
         "extract_ugc_block: SVR county list",
@@ -630,12 +676,7 @@ def _run_tests() -> int:
         "ANZ530-531-532-533-534-535-011200-",
     )
 
-    multiline_product = (
-        "SOME HEADER LINE\n"
-        "MDZ001-002-003-\n"
-        "VAZ505-012130-\n"
-        "product body text"
-    )
+    multiline_product = "SOME HEADER LINE\nMDZ001-002-003-\nVAZ505-012130-\nproduct body text"
     check(
         "extract_ugc_block: multiline continuation",
         extract_ugc_block(multiline_product),
@@ -745,9 +786,11 @@ def _run_tests() -> int:
     check("resolve_ugc_expires: too short", resolve_ugc_expires("0121"), None)
     # Ref is Apr 1 20:43Z; token "010000" = Apr 1 00:00Z (20h past) vs May 1 00:00Z
     # (~9 days future).  Apr 1 is closer — consistent with a morning product that has since expired.
-    check("resolve_ugc_expires: midnight — closest wins (Apr 1, not May 1)",
-          resolve_ugc_expires("010000", reference_utc=_TEST_REF_UTC),
-          datetime(2026, 4, 1, 0, 0, tzinfo=timezone.utc))
+    check(
+        "resolve_ugc_expires: midnight — closest wins (Apr 1, not May 1)",
+        resolve_ugc_expires("010000", reference_utc=_TEST_REF_UTC),
+        datetime(2026, 4, 1, 0, 0, tzinfo=timezone.utc),
+    )
 
     # ------------------------------------------------------------------
     # parse_ugc_block
@@ -755,11 +798,10 @@ def _run_tests() -> int:
     block = parse_ugc_block(svr_product, reference_utc=_TEST_REF_UTC)
     check("parse_ugc_block: returns UGCBlock", block is not None, True)
     if block is not None:
-        check("parse_ugc_block: zones",         block.zones,         ["VAC059", "VAC153", "VAC683", "VAC685"])
+        check("parse_ugc_block: zones", block.zones, ["VAC059", "VAC153", "VAC683", "VAC685"])
         check("parse_ugc_block: expires_ddhhmm", block.expires_ddhhmm, "012130")
-        check("parse_ugc_block: expires_utc",   block.expires_utc,
-              datetime(2026, 4, 1, 21, 30, tzinfo=timezone.utc))
-        check("parse_ugc_block: raw",            block.raw,           "VAC059-153-683-685-012130-")
+        check("parse_ugc_block: expires_utc", block.expires_utc, datetime(2026, 4, 1, 21, 30, tzinfo=timezone.utc))
+        check("parse_ugc_block: raw", block.raw, "VAC059-153-683-685-012130-")
 
     check("parse_ugc_block: no UGC → None", parse_ugc_block("No UGC here."), None)
     check("parse_ugc_block: empty text → None", parse_ugc_block(""), None)
@@ -767,14 +809,14 @@ def _run_tests() -> int:
     # ------------------------------------------------------------------
     # same_from_county_zone
     # ------------------------------------------------------------------
-    check("same_from_county_zone: MDC031 → 024031",  same_from_county_zone("MDC031"),  "024031")
-    check("same_from_county_zone: VAC059 → 051059",  same_from_county_zone("VAC059"),  "051059")
+    check("same_from_county_zone: MDC031 → 024031", same_from_county_zone("MDC031"), "024031")
+    check("same_from_county_zone: VAC059 → 051059", same_from_county_zone("VAC059"), "051059")
     check("same_from_county_zone: MDC510 (Balt. City)", same_from_county_zone("MDC510"), "024510")
-    check("same_from_county_zone: DCC001 (DC)",      same_from_county_zone("DCC001"),  "011001")
+    check("same_from_county_zone: DCC001 (DC)", same_from_county_zone("DCC001"), "011001")
     check("same_from_county_zone: forecast zone → None", same_from_county_zone("MDZ008"), None)
-    check("same_from_county_zone: marine zone → None",   same_from_county_zone("ANZ530"), None)
-    check("same_from_county_zone: empty → None",         same_from_county_zone(""),       None)
-    check("same_from_county_zone: lowercase normalised",  same_from_county_zone("mdc031"), "024031")
+    check("same_from_county_zone: marine zone → None", same_from_county_zone("ANZ530"), None)
+    check("same_from_county_zone: empty → None", same_from_county_zone(""), None)
+    check("same_from_county_zone: lowercase normalised", same_from_county_zone("mdc031"), "024031")
 
     # ------------------------------------------------------------------
     # state_abbr_from_same
@@ -783,7 +825,7 @@ def _run_tests() -> int:
     check("state_abbr_from_same: VA", state_abbr_from_same("051059"), "VA")
     check("state_abbr_from_same: DC", state_abbr_from_same("011001"), "DC")
     check("state_abbr_from_same: WV", state_abbr_from_same("054003"), "WV")
-    check("state_abbr_from_same: empty → None",    state_abbr_from_same(""),      None)
+    check("state_abbr_from_same: empty → None", state_abbr_from_same(""), None)
     check("state_abbr_from_same: too short → None", state_abbr_from_same("12345"), None)
     check("state_abbr_from_same: unknown FIPS → None", state_abbr_from_same("099999"), None)
 
@@ -793,13 +835,14 @@ def _run_tests() -> int:
     check("fips2_from_same: MD → 24", fips2_from_same("024031"), "24")
     check("fips2_from_same: VA → 51", fips2_from_same("051059"), "51")
     check("fips2_from_same: DC → 11", fips2_from_same("011001"), "11")
-    check("fips2_from_same: empty → None",         fips2_from_same(""),      None)
-    check("fips2_from_same: unknown FIPS → None",  fips2_from_same("099999"), None)
+    check("fips2_from_same: empty → None", fips2_from_same(""), None)
+    check("fips2_from_same: unknown FIPS → None", fips2_from_same("099999"), None)
 
     # ------------------------------------------------------------------
     # parse_zonecounty_dbx
     # ------------------------------------------------------------------
     import tempfile, os
+
     with tempfile.NamedTemporaryFile(mode="w", suffix=".dbx", delete=False, encoding="utf-8") as tf:
         # Real NWS .dbx: STATE|ZONE|ZONENAME|STATEZONE|COUNTY|TIMEZONE|FIPS|COUNTYNAME
         tf.write("MD|501|Baltimore Metro|MD501|Baltimore County|EST|24005|Baltimore County|\n")
@@ -811,19 +854,14 @@ def _run_tests() -> int:
         dbx_path = tf.name
     try:
         dbx = parse_zonecounty_dbx(Path(dbx_path))
-        check("parse_zonecounty_dbx: MDZ501 SAME codes",
-              sorted(dbx.get("MDZ501", [])), ["024005", "024027"])
-        check("parse_zonecounty_dbx: VAZ001 SAME codes",
-              sorted(dbx.get("VAZ001", [])), ["051059"])
-        check("parse_zonecounty_dbx: unknown zone → empty",
-              dbx.get("MDZ999"), None)
-        check("parse_zonecounty_dbx: comment/bad lines skipped",
-              len(dbx), 2)
+        check("parse_zonecounty_dbx: MDZ501 SAME codes", sorted(dbx.get("MDZ501", [])), ["024005", "024027"])
+        check("parse_zonecounty_dbx: VAZ001 SAME codes", sorted(dbx.get("VAZ001", [])), ["051059"])
+        check("parse_zonecounty_dbx: unknown zone → empty", dbx.get("MDZ999"), None)
+        check("parse_zonecounty_dbx: comment/bad lines skipped", len(dbx), 2)
     finally:
         os.unlink(dbx_path)
 
-    check("parse_zonecounty_dbx: missing file → empty dict",
-          parse_zonecounty_dbx(Path("/nonexistent/path/to.dbx")), {})
+    check("parse_zonecounty_dbx: missing file → empty dict", parse_zonecounty_dbx(Path("/nonexistent/path/to.dbx")), {})
 
     # ------------------------------------------------------------------
     # parse_mareas_txt
@@ -842,21 +880,15 @@ def _run_tests() -> int:
         mareas_path = tf.name
     try:
         mareas = parse_mareas_txt(Path(mareas_path))
-        check("parse_mareas_txt: ANZ535 official pipe format",
-              mareas.get("ANZ535"), ["073535"])
-        check("parse_mareas_txt: ANZ536 official pipe format",
-              mareas.get("ANZ536"), ["073536"])
-        check("parse_mareas_txt: ANZ537 legacy 6-digit SAME",
-              mareas.get("ANZ537"), ["073537"])
-        check("parse_mareas_txt: ANZ538 legacy 5-digit FIPS",
-              mareas.get("ANZ538"), ["073538"])
-        check("parse_mareas_txt: comment/blank skipped",
-              len(mareas), 4)
+        check("parse_mareas_txt: ANZ535 official pipe format", mareas.get("ANZ535"), ["073535"])
+        check("parse_mareas_txt: ANZ536 official pipe format", mareas.get("ANZ536"), ["073536"])
+        check("parse_mareas_txt: ANZ537 legacy 6-digit SAME", mareas.get("ANZ537"), ["073537"])
+        check("parse_mareas_txt: ANZ538 legacy 5-digit FIPS", mareas.get("ANZ538"), ["073538"])
+        check("parse_mareas_txt: comment/blank skipped", len(mareas), 4)
     finally:
         os.unlink(mareas_path)
 
-    check("parse_mareas_txt: missing file → empty dict",
-          parse_mareas_txt(Path("/nonexistent/path/to.txt")), {})
+    check("parse_mareas_txt: missing file → empty dict", parse_mareas_txt(Path("/nonexistent/path/to.txt")), {})
 
     # ------------------------------------------------------------------
     # Print results
@@ -878,6 +910,7 @@ def _run_tests() -> int:
 # ---------------------------------------------------------------------------
 # CLI entry point
 # ---------------------------------------------------------------------------
+
 
 def _cli() -> None:
     """

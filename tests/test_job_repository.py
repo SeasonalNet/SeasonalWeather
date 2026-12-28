@@ -70,6 +70,8 @@ def _admit_tts(
         payload={
             "content_ref": content_ref,
             "voice_profile_ref": "profile_default_0001",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "output_format": "wav",
             "config_generation": 7,
         },
@@ -536,6 +538,8 @@ def test_command_aggregation_repairs_cross_database_crash_window(
             "event_identity": "event_alert_0001",
             "content_identity": "content_alert_0001",
             "content_ref": "content_alert_0001",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "mode": "full",
             "config_generation": 7,
         },

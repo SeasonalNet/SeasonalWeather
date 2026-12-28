@@ -238,13 +238,15 @@ def _identity_check(
 def _ownership_check(connection: PostgresConnection, schema: str) -> str:
     row = _row(
         connection,
-        """SELECT pg_get_userbyid(n.nspowner), current_user
-           FROM pg_namespace AS n WHERE n.nspname = %s""",
+        """SELECT pg_get_userbyid(n.nspowner), current_user,
+                  (n.nspowner = d.datdba AND current_user = pg_get_userbyid(d.datdba))
+           FROM pg_namespace AS n CROSS JOIN pg_database AS d
+           WHERE n.nspname = %s AND d.datname = current_database()""",
         (schema,),
     )
-    if len(row) < 2 or not all(isinstance(role, str) and role for role in row[:2]):
+    if len(row) < 3 or not all(isinstance(role, str) and role for role in row[:2]) or not isinstance(row[2], bool):
         raise RuntimeError("configured schema ownership was not returned")
-    if row[0] != row[1]:
+    if row[0] != row[1] and not row[2]:
         raise _PostgresAccessDenied("Configured schema is not owned by the authenticated user.")
     return "Configured schema ownership is valid."
 

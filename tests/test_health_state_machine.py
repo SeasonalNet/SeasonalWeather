@@ -15,8 +15,17 @@ def test_health_state_enters_detached_when_all_alert_sources_fail() -> None:
         critical_message="critical degraded",
         detached_message="detached message",
         sources=[
-            SimpleNamespace(name="nwws_oi", enabled=True, role="alert_redundant", stale_after_seconds=600, failure_threshold=1, critical=False),
-            SimpleNamespace(name="cap_api", enabled=True, role="alert", stale_after_seconds=600, failure_threshold=1, critical=True),
+            SimpleNamespace(
+                name="nwws_oi",
+                enabled=True,
+                role="alert_redundant",
+                stale_after_seconds=600,
+                failure_threshold=1,
+                critical=False,
+            ),
+            SimpleNamespace(
+                name="cap_api", enabled=True, role="alert", stale_after_seconds=600, failure_threshold=1, critical=True
+            ),
         ],
     )
     health = HealthStateMachine(cfg)
@@ -41,8 +50,17 @@ def test_health_state_source_impaired_for_redundant_alert_feed_only() -> None:
         critical_message="critical degraded",
         detached_message="detached message",
         sources=[
-            SimpleNamespace(name="nwws_oi", enabled=True, role="alert_redundant", stale_after_seconds=600, failure_threshold=1, critical=False),
-            SimpleNamespace(name="cap_api", enabled=True, role="alert", stale_after_seconds=600, failure_threshold=1, critical=True),
+            SimpleNamespace(
+                name="nwws_oi",
+                enabled=True,
+                role="alert_redundant",
+                stale_after_seconds=600,
+                failure_threshold=1,
+                critical=False,
+            ),
+            SimpleNamespace(
+                name="cap_api", enabled=True, role="alert", stale_after_seconds=600, failure_threshold=1, critical=True
+            ),
         ],
     )
     health = HealthStateMachine(cfg)

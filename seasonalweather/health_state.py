@@ -4,6 +4,7 @@ The state machine is deliberately separate from main.py: callers only mark
 source success/failure and ask for a cycle-context snapshot.  It owns hysteresis,
 severity selection, and spoken degraded/detached wording.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -33,7 +34,9 @@ class HealthStateConfig:
     check_interval_seconds: int = 30
     min_hold_seconds: int = 300
     detached_loop_only: bool = True
-    source_impaired_message: str = "SeasonalWeather is operating with reduced data-feed redundancy. Some information may be delayed."
+    source_impaired_message: str = (
+        "SeasonalWeather is operating with reduced data-feed redundancy. Some information may be delayed."
+    )
     degraded_message: str = "SeasonalWeather is operating in a degraded mode. Some National Weather Service data may be delayed or unavailable."
     critical_message: str = "SeasonalWeather is operating in a degraded mode. Current watches, warnings, and advisories may be delayed or unavailable."
     detached_message: str = "SeasonalWeather is temporarily unable to receive current National Weather Service information. Please use another weather information source or visit weather.gov for the latest information."
@@ -123,10 +126,19 @@ def config_from_app(raw) -> HealthStateConfig:
         check_interval_seconds=int(getattr(raw, "check_interval_seconds", 30)),
         min_hold_seconds=int(getattr(raw, "min_hold_seconds", 300)),
         detached_loop_only=bool(getattr(raw, "detached_loop_only", True)),
-        source_impaired_message=str(getattr(raw, "source_impaired_message", HealthStateConfig.source_impaired_message) or HealthStateConfig.source_impaired_message),
-        degraded_message=str(getattr(raw, "degraded_message", HealthStateConfig.degraded_message) or HealthStateConfig.degraded_message),
-        critical_message=str(getattr(raw, "critical_message", HealthStateConfig.critical_message) or HealthStateConfig.critical_message),
-        detached_message=str(getattr(raw, "detached_message", HealthStateConfig.detached_message) or HealthStateConfig.detached_message),
+        source_impaired_message=str(
+            getattr(raw, "source_impaired_message", HealthStateConfig.source_impaired_message)
+            or HealthStateConfig.source_impaired_message
+        ),
+        degraded_message=str(
+            getattr(raw, "degraded_message", HealthStateConfig.degraded_message) or HealthStateConfig.degraded_message
+        ),
+        critical_message=str(
+            getattr(raw, "critical_message", HealthStateConfig.critical_message) or HealthStateConfig.critical_message
+        ),
+        detached_message=str(
+            getattr(raw, "detached_message", HealthStateConfig.detached_message) or HealthStateConfig.detached_message
+        ),
         sources=_sources_from_config(getattr(raw, "sources", None)),
     )
 
@@ -215,7 +227,9 @@ class HealthStateMachine:
         alert_impaired = [st for st in impaired if st.cfg.role in {"alert", "alert_redundant"}]
         primary_alert_impaired = [st for st in impaired if st.cfg.role == "alert" or st.cfg.critical]
         forecast_impaired = [st for st in impaired if st.cfg.role in {"forecast", "observation"}]
-        enabled_alert_sources = [st for st in self._sources.values() if st.enabled and st.cfg.role in {"alert", "alert_redundant"}]
+        enabled_alert_sources = [
+            st for st in self._sources.values() if st.enabled and st.cfg.role in {"alert", "alert_redundant"}
+        ]
 
         if enabled_alert_sources and len(alert_impaired) >= len(enabled_alert_sources):
             return "detached", reasons
@@ -255,7 +269,9 @@ class HealthStateMachine:
                         new_mode = self._mode
                         reasons = self._last_snapshot.reasons
                 if self._mode != new_mode:
-                    log.warning("Health mode changed; old=%s new=%s reasons=%s", self._mode, new_mode, ",".join(reasons) or "-")
+                    log.warning(
+                        "Health mode changed; old=%s new=%s reasons=%s", self._mode, new_mode, ",".join(reasons) or "-"
+                    )
                     self._mode = new_mode
                     self._mode_since = now
 

@@ -1,9 +1,9 @@
-from dataclasses import replace
 import inspect
+from dataclasses import replace
 
+from seasonalweather.broadcast.cap_policy import best_expiry_from_vtec
 from seasonalweather.config import load_config
 from seasonalweather.main import Orchestrator
-from seasonalweather.broadcast.cap_policy import best_expiry_from_vtec
 
 
 def _minimal_config(tmp_path, monkeypatch):
@@ -34,6 +34,8 @@ def _minimal_config(tmp_path, monkeypatch):
 
 
 def test_orchestrator_initializes_runtime_wiring(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIQUIDSOAP_TELNET_HOST", "liquidsoap.test")
+    monkeypatch.setenv("LIQUIDSOAP_TELNET_PORT", "21234")
     cfg = _minimal_config(tmp_path, monkeypatch)
 
     orch = Orchestrator(cfg)
@@ -50,10 +52,12 @@ def test_orchestrator_initializes_runtime_wiring(tmp_path, monkeypatch):
 
 
 def test_best_expiry_from_vtec_returns_latest_utc_end():
-    latest = best_expiry_from_vtec([
-        "/O.NEW.KLWX.SV.W.0123.260614T0500Z-260614T0530Z/",
-        "/O.NEW.KLWX.TO.W.0124.20260614T0500Z-20260614T0615Z/",
-    ])
+    latest = best_expiry_from_vtec(
+        [
+            "/O.NEW.KLWX.SV.W.0123.260614T0500Z-260614T0530Z/",
+            "/O.NEW.KLWX.TO.W.0124.20260614T0500Z-20260614T0615Z/",
+        ]
+    )
 
     assert latest is not None
     assert latest.isoformat() == "2026-06-14T06:15:00+00:00"

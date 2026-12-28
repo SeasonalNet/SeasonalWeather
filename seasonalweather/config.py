@@ -27,7 +27,7 @@ import tempfile
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from .alerts.focus import (
@@ -178,7 +178,7 @@ class NetworkConfig:
 @dataclass(frozen=True)
 class CycleSpcConfig:
     enabled: bool
-    wfos: List[str]
+    wfos: list[str]
     days: int
     min_dn: int
     timeout_s: float
@@ -198,7 +198,7 @@ class CycleFcConfig:
     # Ordered list of (zone_id, display_label) pairs.  When non-empty
     # the ZFP /zones/forecast/{zoneId}/forecast path is used instead of
     # gridpoint lat/lon fetches.  Falls back to gridpoint if empty.
-    forecast_zones: List[Tuple[str, str]] = field(default_factory=list)
+    forecast_zones: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -206,7 +206,7 @@ class CycleObsConfig:
     max_normal: int
     rotate_period_s: int
     rotate_step: int
-    aliases: Dict[str, str]
+    aliases: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -228,7 +228,7 @@ class CycleHwoConfig:
 class CycleCwfConfig:
     # Coastal Waters Forecast segment configuration.
     enabled: bool
-    offices: List[str]  # WFO offices to pull CWF from, e.g. ["LWX"]
+    offices: list[str]  # WFO offices to pull CWF from, e.g. ["LWX"]
     max_chars_normal: int  # 0 = unlimited
     max_chars_heightened: int
 
@@ -258,16 +258,16 @@ class CycleRwrConfig:
     # Station names matching the raw RWR product (upper-case) that get
     # full-detail treatment (wind, pressure, dew point, humidity).
     # Empty list = auto-derive from first station in first section.
-    anchor_stations: List[str]
+    anchor_stations: list[str]
     # ASOS station IDs to use when RWR is stale/unavailable.
     # Empty = use observations.stations from the main config.
-    fallback_stations: List[str]
+    fallback_stations: list[str]
     pressure_trend_threshold_inhg: float
     pressure_cache_hours: float
     max_compact_per_section: int
     # Optional spoken-name overrides for RWR station abbreviations.
     # {RAW_UPPER: spoken_name}  e.g. {'DULLES': 'Dulles Airport'}
-    station_names: Dict[str, str]
+    station_names: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -277,9 +277,9 @@ class CycleMarineObsConfig:
     enabled: bool
     max_stations: int  # 0 = read all available marine stations
     # Raw upper-case station names to always list first, e.g. "THOMAS PT LIGHT"
-    anchor_stations: List[str]
+    anchor_stations: list[str]
     # Optional spoken-name overrides: {RAW_UPPER: spoken_name}
-    station_names: Dict[str, str]
+    station_names: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -290,7 +290,7 @@ class CycleConfig:
     min_heightened_seconds: int
     lead_time_seconds: int
     alert_focus: AlertFocusPolicy
-    reference_points: List[Tuple[float, float, str]]
+    reference_points: list[tuple[float, float, str]]
     last_product_max_chars: int
     spc: CycleSpcConfig
     fc: CycleFcConfig
@@ -306,7 +306,7 @@ class CycleConfig:
 
 @dataclass(frozen=True)
 class ObservationsConfig:
-    stations: List[str]
+    stations: list[str]
 
 
 # --- nwws ---
@@ -331,7 +331,7 @@ class NWWSConfig:
     port: int
     room: str
     nick: str
-    allowed_wfos: List[str]
+    allowed_wfos: list[str]
     resiliency: NWWSResiliencyConfig
     credentials_defaulted: bool = False
 
@@ -356,10 +356,10 @@ class PnsSubtypeConfig:
     code: str
     key_prefix: str
     intro: str
-    headline_contains: List[str]
-    body_contains_all: List[str]
-    body_contains_any: List[str]
-    reject_contains: List[str]
+    headline_contains: list[str]
+    body_contains_all: list[str]
+    body_contains_any: list[str]
+    reject_contains: list[str]
     max_fresh_hours: float
     require_same_day: bool
     max_chars: int
@@ -371,8 +371,8 @@ class PnsConfig:
     default_expire_hours: float
     hard_stop_delimiter: str
     suppress_unknown_audio: bool
-    reject_audio_keywords: List[str]
-    subtypes: List[PnsSubtypeConfig]
+    reject_audio_keywords: list[str]
+    subtypes: list[PnsSubtypeConfig]
 
 
 # --- now / short-term forecast ---
@@ -418,7 +418,7 @@ class HealthConfig:
     degraded_message: str
     critical_message: str
     detached_message: str
-    sources: List[HealthSourceConfig]
+    sources: list[HealthSourceConfig]
 
 
 # --- policy ---
@@ -426,7 +426,7 @@ class HealthConfig:
 
 @dataclass(frozen=True)
 class PolicyConfig:
-    toneout_product_types: List[str]
+    toneout_product_types: list[str]
     min_tone_gap_seconds: float
 
 
@@ -456,15 +456,15 @@ class SameConfig:
 @dataclass(frozen=True)
 class CapFullConfig:
     enabled: bool
-    severities: List[str]
-    events: List[str]
+    severities: list[str]
+    events: list[str]
     cooldown_seconds: int
 
 
 @dataclass(frozen=True)
 class CapVoiceConfig:
     enabled: bool
-    events: List[str]
+    events: list[str]
     cooldown_seconds: int
 
 
@@ -494,10 +494,10 @@ class IpawsConfig:
     ledger_path: str
     ledger_max_age_days: int
     # SAME event codes to air with full SAME tones (must also be in policy.toneout_product_types)
-    full_events: List[str]
+    full_events: list[str]
     # SAME event codes to air voice-only (no tones)
-    voice_events: List[str]
-    # Functional dedupe TTL (seconds) shared with ERN to prevent double-air
+    voice_events: list[str]
+    # Lookback window for suppressing late ERN echoes of authoritative alerts.
     ern_dedup_ttl_seconds: int
 
 
@@ -507,10 +507,9 @@ class IpawsConfig:
 @dataclass(frozen=True)
 class ErnRelayConfig:
     enabled: bool
-    events: List[str]
+    events: list[str]
     min_confidence: float
-    cooldown_seconds: int
-    senders: List[str]
+    senders: list[str]
 
 
 @dataclass(frozen=True)
@@ -740,7 +739,7 @@ class LogsRuntimeConfig:
     asyncio_level: str = "WARNING"
     slixmpp_level: str = "WARNING"
     slixmpp_xmlstream_level: str = "WARNING"
-    logger_levels: Dict[str, str] = field(default_factory=dict)
+    logger_levels: dict[str, str] = field(default_factory=dict)
     cap_poll_summary: bool = False
     ipaws_poll_summary: bool = False
     conductor_cycle_push: bool = False
@@ -858,8 +857,8 @@ class VoiceTextPaulConfig:
     reset_every: int
     kill_before: bool
     vtml_lexicon: bool
-    alias_overrides: List[Dict[str, Any]] = field(default_factory=list)
-    phoneme_overrides_x_cmu: List[Dict[str, Any]] = field(default_factory=list)
+    alias_overrides: list[dict[str, Any]] = field(default_factory=list)
+    phoneme_overrides_x_cmu: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -909,7 +908,7 @@ class TTSConfig:
     fallback_backend: str | None
     local: LocalTTSConfig
     volume: float
-    text_overrides: List[Dict[str, Any]] = field(default_factory=list)
+    text_overrides: list[dict[str, Any]] = field(default_factory=list)
     seasonal_ttsd: SeasonalTtsdTTSConfig = field(default_factory=SeasonalTtsdTTSConfig)
     openai_compatible: OpenAICompatibleTTSConfig = field(default_factory=OpenAICompatibleTTSConfig)
 
@@ -1056,8 +1055,8 @@ def _validate_job_repository_sizes(cfg: JobRepositoryConfig) -> None:
 
 @dataclass(frozen=True)
 class ServiceAreaConfig:
-    same_fips_all: List[str]
-    transmitters: Dict[str, List[Dict[str, str]]]
+    same_fips_all: list[str]
+    transmitters: dict[str, list[dict[str, str]]]
 
 
 # ---------------------------------------------------------------------------
@@ -1135,7 +1134,7 @@ class AppConfig:
 # ---------------------------------------------------------------------------
 
 
-def _get(d: Dict[str, Any], *keys: str, default: Any = None) -> Any:
+def _get(d: dict[str, Any], *keys: str, default: Any = None) -> Any:
     """Safe nested get with a fallback default."""
     cur: Any = d
     for k in keys:
@@ -1311,7 +1310,7 @@ def _load_network_config(raw: dict[str, Any]) -> NetworkConfig:
     )
 
 
-def _upper_list(value: Any) -> List[str]:
+def _upper_list(value: Any) -> list[str]:
     """Return unique non-empty strings upper-cased, preserving order."""
     if value is None:
         return []
@@ -1322,7 +1321,7 @@ def _upper_list(value: Any) -> List[str]:
             items = list(value)
         except TypeError:
             items = [value]
-    out: List[str] = []
+    out: list[str] = []
     seen: set[str] = set()
     for item in items:
         token = str(item).strip().upper()
@@ -1685,7 +1684,7 @@ def load_config(path: str) -> AppConfig:
 
 
 def _build_app_config(
-    raw: Dict[str, Any],
+    raw: dict[str, Any],
     *,
     environment: EnvironmentValues,
 ) -> AppConfig:
@@ -1972,7 +1971,7 @@ def _build_app_config(
         },
     ]
 
-    def _str_list(value: Any) -> List[str]:
+    def _str_list(value: Any) -> list[str]:
         if value is None:
             return []
         if isinstance(value, str):
@@ -2090,7 +2089,7 @@ def _build_app_config(
             "critical": False,
         },
     }
-    health_sources: List[HealthSourceConfig] = []
+    health_sources: list[HealthSourceConfig] = []
     if isinstance(health_sources_raw, dict):
         iter_sources = health_sources_raw.items()
     else:
@@ -2215,7 +2214,12 @@ def _build_app_config(
         ledger_max_age_days=int(ipaws_raw.get("ledger_max_age_days", 14)),
         full_events=[str(e) for e in ipaws_raw.get("full_events", _ipaws_default_full)],
         voice_events=[str(e) for e in ipaws_raw.get("voice_events", [])],
-        ern_dedup_ttl_seconds=int(ipaws_raw.get("ern_dedup_ttl_seconds", 600)),
+        ern_dedup_ttl_seconds=int(
+            ipaws_raw.get(
+                "ern_dedup_ttl_seconds",
+                raw.get("ern", {}).get("relay", {}).get("cooldown_seconds", 360),
+            )
+        ),
     )
 
     # ------------------------------------------------------------------
@@ -2238,7 +2242,6 @@ def _build_app_config(
             enabled=bool(ern_relay_raw.get("enabled", False)),
             events=[str(e) for e in ern_relay_raw.get("events", ["RWT", "RMT"])],
             min_confidence=float(ern_relay_raw.get("min_confidence", 0.80)),
-            cooldown_seconds=int(ern_relay_raw.get("cooldown_seconds", 300)),
             senders=[str(s) for s in ern_relay_raw.get("senders", [])],
         ),
     )
@@ -2270,7 +2273,7 @@ def _build_app_config(
     global_max_postpone_days = int(tst_raw.get("max_postpone_days", 2))
     rwt_default_postpone_policy = global_postpone_policy if "postpone_policy" in tst_raw else "next_day"
 
-    def _tests_gate_config(section_raw: Dict[str, Any]) -> TestsGateConfig:
+    def _tests_gate_config(section_raw: dict[str, Any]) -> TestsGateConfig:
         gate_raw = section_raw.get("gate", {})
         if not isinstance(gate_raw, dict):
             gate_raw = {}
@@ -2729,7 +2732,7 @@ def _build_app_config(
     # service_area
     # ------------------------------------------------------------------
     transmitters = raw["service_area"]["transmitters"]
-    same_all: List[str] = []
+    same_all: list[str] = []
     for _tx, items in transmitters.items():
         for item in items:
             same_all.append(str(item["same_fips"]).zfill(6))

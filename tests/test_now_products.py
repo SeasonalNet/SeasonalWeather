@@ -348,13 +348,16 @@ def test_now_api_source_is_recorded_without_changing_cycle_semantics(tmp_path, m
     assert parsed is not None
 
     runtime = NowRuntime(host)
-    assert asyncio.run(
-        runtime.handle(
-            parsed,
-            source="api-backfill",
-            product_id="afd94e37-bf21-4f6d-90bd-0f5345efae03",
+    assert (
+        asyncio.run(
+            runtime.handle(
+                parsed,
+                source="api-backfill",
+                product_id="afd94e37-bf21-4f6d-90bd-0f5345efae03",
+            )
         )
-    ) is True
+        is True
+    )
 
     item = host.cycle_insert_repo.list_inserts()[0]
     assert item["actor"] == "api-backfill:KLWX"

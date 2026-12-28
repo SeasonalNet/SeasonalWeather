@@ -117,6 +117,8 @@ def _payloads():
         payload={
             "content_ref": "content_00000001",
             "voice_profile_ref": "profile_00000001",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "output_format": "wav",
             "config_generation": 7,
         },

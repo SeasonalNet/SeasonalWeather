@@ -29,6 +29,7 @@ Usage (CLI — ask it what it thinks a string is):
     python -m seasonalweather.alerts.vtec "/O.NEW.KLWX.TO.W.0012.260325T1400Z-260325T1800Z/"
     python -m seasonalweather.alerts.vtec  # runs built-in test vectors
 """
+
 from __future__ import annotations
 
 import re
@@ -101,17 +102,25 @@ _VOICE_ACTIONS: frozenset[str] = frozenset({"CON", "EXT", "COR", "ROU", "CAN", "
 
 # phen.sig pairs that are known/classified but intentionally remain voice-only
 # in SeasonalWeather policy even though their significance is SAME-eligible.
-_VOICE_ONLY_PHEN_SIG: frozenset[str] = frozenset({
-    "FZ.A",
-    "XH.W", "XH.A",
-    "EC.W", "EC.A",
-    "CW.Y",
-    "SP.S",
-    # legacy aliases kept recognized, but not SAME-mapped
-    "EH.W", "EH.A",
-    "HZ.W", "HZ.A",
-    "WC.W", "WC.A", "WC.Y",
-})
+_VOICE_ONLY_PHEN_SIG: frozenset[str] = frozenset(
+    {
+        "FZ.A",
+        "XH.W",
+        "XH.A",
+        "EC.W",
+        "EC.A",
+        "CW.Y",
+        "SP.S",
+        # legacy aliases kept recognized, but not SAME-mapped
+        "EH.W",
+        "EH.A",
+        "HZ.W",
+        "HZ.A",
+        "WC.W",
+        "WC.A",
+        "WC.Y",
+    }
+)
 
 _ACTION_LABELS: dict[str, str] = {
     "NEW": "New",
@@ -135,18 +144,25 @@ _ACTION_LABELS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 _PHEN_SIG_TO_SAME: dict[str, str] = {
     # Coastal Flood
-    "CF.W": "CFW",  "CF.A": "CFA",
+    "CF.W": "CFW",
+    "CF.A": "CFA",
     # Tornado
-    "TO.W": "TOR",  "TO.A": "TOA",
+    "TO.W": "TOR",
+    "TO.A": "TOA",
     # Severe Thunderstorm
-    "SV.W": "SVR",  "SV.A": "SVA",
+    "SV.W": "SVR",
+    "SV.A": "SVA",
     # Flash Flood
-    "FF.W": "FFW",  "FF.A": "FFA",
+    "FF.W": "FFW",
+    "FF.A": "FFA",
     # Flood (riverine, areal)
-    "FA.W": "FLW",  "FA.A": "FLA",
-    "FL.W": "FLW",  "FL.A": "FLA",
+    "FA.W": "FLW",
+    "FA.A": "FLA",
+    "FL.W": "FLW",
+    "FL.A": "FLA",
     # Winter Storm
-    "WS.W": "WSW",  "WS.A": "WSA",
+    "WS.W": "WSW",
+    "WS.A": "WSA",
     # Blizzard
     "BZ.W": "BZW",
     # Ice Storm
@@ -154,19 +170,25 @@ _PHEN_SIG_TO_SAME: dict[str, str] = {
     # Freeze
     "FZ.W": "FZW",
     # High Wind
-    "HW.W": "HWW",  "HW.A": "HWA",
+    "HW.W": "HWW",
+    "HW.A": "HWA",
     # Extreme Wind
     "EW.W": "EWW",
     # Hurricane
-    "HU.W": "HUW",  "HU.A": "HUA",
+    "HU.W": "HUW",
+    "HU.A": "HUA",
     # Tropical Storm
-    "TR.W": "TRW",  "TR.A": "TRA",
+    "TR.W": "TRW",
+    "TR.A": "TRA",
     # Storm Surge
-    "SS.W": "SSW",  "SS.A": "SSA",
+    "SS.W": "SSW",
+    "SS.A": "SSA",
     # Tsunami
-    "TS.W": "TSW",  "TS.A": "TSA",
+    "TS.W": "TSW",
+    "TS.A": "TSA",
     # Avalanche
-    "AV.W": "AVW",  "AV.A": "AVA",
+    "AV.W": "AVW",
+    "AV.A": "AVA",
     # Dust Storm
     "DS.W": "DSW",
     # Earthquake
@@ -208,76 +230,113 @@ _PHEN_SIG_TO_SAME: dict[str, str] = {
 # ---------------------------------------------------------------------------
 _PHEN_SIG_TO_LABEL: dict[str, str] = {
     # Convective
-    "TO.W": "Tornado Warning",             "TO.A": "Tornado Watch",
-    "SV.W": "Severe Thunderstorm Warning", "SV.A": "Severe Thunderstorm Watch",
+    "TO.W": "Tornado Warning",
+    "TO.A": "Tornado Watch",
+    "SV.W": "Severe Thunderstorm Warning",
+    "SV.A": "Severe Thunderstorm Watch",
     "EW.W": "Extreme Wind Warning",
     # Flash / Areal Flood
-    "FF.W": "Flash Flood Warning",         "FF.A": "Flash Flood Watch",
+    "FF.W": "Flash Flood Warning",
+    "FF.A": "Flash Flood Watch",
     "FF.Y": "Flash Flood Advisory",
-    "FA.W": "Flood Warning",               "FA.A": "Flood Watch",             "FA.Y": "Flood Advisory",
-    "FL.W": "Flood Warning",               "FL.A": "Flood Watch",             "FL.Y": "Flood Advisory",
+    "FA.W": "Flood Warning",
+    "FA.A": "Flood Watch",
+    "FA.Y": "Flood Advisory",
+    "FL.W": "Flood Warning",
+    "FL.A": "Flood Watch",
+    "FL.Y": "Flood Advisory",
     # Coastal / Storm Surge
-    "CF.W": "Coastal Flood Warning",       "CF.A": "Coastal Flood Watch",     "CF.Y": "Coastal Flood Advisory",
-    "SS.W": "Storm Surge Warning",         "SS.A": "Storm Surge Watch",
-    "SU.W": "High Surf Warning",           "SU.Y": "High Surf Advisory",
+    "CF.W": "Coastal Flood Warning",
+    "CF.A": "Coastal Flood Watch",
+    "CF.Y": "Coastal Flood Advisory",
+    "SS.W": "Storm Surge Warning",
+    "SS.A": "Storm Surge Watch",
+    "SU.W": "High Surf Warning",
+    "SU.Y": "High Surf Advisory",
     "BH.S": "Beach Hazards Statement",
     "RP.S": "Rip Current Statement",
     # Tropical
-    "HU.W": "Hurricane Warning",           "HU.A": "Hurricane Watch",
+    "HU.W": "Hurricane Warning",
+    "HU.A": "Hurricane Watch",
     "HU.S": "Hurricane Local Statement",
-    "TR.W": "Tropical Storm Warning",      "TR.A": "Tropical Storm Watch",
-    "TY.W": "Typhoon Warning",             "TY.A": "Typhoon Watch",
+    "TR.W": "Tropical Storm Warning",
+    "TR.A": "Tropical Storm Watch",
+    "TY.W": "Typhoon Warning",
+    "TY.A": "Typhoon Watch",
     # Marine
     "MA.W": "Special Marine Warning",
     "SC.Y": "Small Craft Advisory",
-    "SE.W": "Hazardous Seas Warning",      "SE.A": "Hazardous Seas Watch",
-    "GL.W": "Gale Warning",                "GL.A": "Gale Watch",
-    "SR.W": "Storm Warning",               "SR.A": "Storm Watch",
-    "HF.W": "Hurricane Force Wind Warning","HF.A": "Hurricane Force Wind Watch",
+    "SE.W": "Hazardous Seas Warning",
+    "SE.A": "Hazardous Seas Watch",
+    "GL.W": "Gale Warning",
+    "GL.A": "Gale Watch",
+    "SR.W": "Storm Warning",
+    "SR.A": "Storm Watch",
+    "HF.W": "Hurricane Force Wind Warning",
+    "HF.A": "Hurricane Force Wind Watch",
     "MH.W": "Marine Hurricane Force Wind Warning",
     "MH.Y": "Marine Hurricane Force Wind Advisory",
-    "UP.W": "Ice Accretion Warning",       "UP.Y": "Freezing Spray Advisory",
+    "UP.W": "Ice Accretion Warning",
+    "UP.Y": "Freezing Spray Advisory",
     "RB.Y": "Small Craft Advisory for Rough Bar",
     "SI.Y": "Small Craft Advisory for Rough Bar",
     "SW.Y": "Small Craft Advisory for Winds",
     "LO.Y": "Lake Wind Advisory",
     "MS.Y": "Dense Fog Advisory for Mariners",
     # Tsunami
-    "TS.W": "Tsunami Warning",             "TS.A": "Tsunami Watch",           "TS.Y": "Tsunami Advisory",
+    "TS.W": "Tsunami Warning",
+    "TS.A": "Tsunami Watch",
+    "TS.Y": "Tsunami Advisory",
     # Winter
-    "BZ.W": "Blizzard Warning",            "BZ.A": "Blizzard Watch",
+    "BZ.W": "Blizzard Warning",
+    "BZ.A": "Blizzard Watch",
     "IS.W": "Ice Storm Warning",
-    "WS.W": "Winter Storm Warning",        "WS.A": "Winter Storm Watch",
+    "WS.W": "Winter Storm Warning",
+    "WS.A": "Winter Storm Watch",
     "WW.Y": "Winter Weather Advisory",
-    "LE.W": "Lake Effect Snow Warning",    "LE.A": "Lake Effect Snow Watch",  "LE.Y": "Lake Effect Snow Advisory",
+    "LE.W": "Lake Effect Snow Warning",
+    "LE.A": "Lake Effect Snow Watch",
+    "LE.Y": "Lake Effect Snow Advisory",
     "SQ.W": "Snow Squall Warning",
     "IP.Y": "Sleet Advisory",
     # Wind
-    "HW.W": "High Wind Warning",           "HW.A": "High Wind Watch",
+    "HW.W": "High Wind Warning",
+    "HW.A": "High Wind Watch",
     "WI.Y": "Wind Advisory",
     "LW.Y": "Lake Wind Advisory",
     # Heat / Cold
-    "XH.W": "Extreme Heat Warning",        "XH.A": "Extreme Heat Watch",
+    "XH.W": "Extreme Heat Warning",
+    "XH.A": "Extreme Heat Watch",
     "HT.Y": "Heat Advisory",
-    "FZ.W": "Freeze Warning",              "FZ.A": "Freeze Watch",
+    "FZ.W": "Freeze Warning",
+    "FZ.A": "Freeze Watch",
     "FR.Y": "Frost Advisory",
-    "EC.W": "Extreme Cold Warning",        "EC.A": "Extreme Cold Watch",
+    "EC.W": "Extreme Cold Warning",
+    "EC.A": "Extreme Cold Watch",
     "CW.Y": "Cold Weather Advisory",
     # Legacy pre-HazSimp aliases retained for stale/archive inputs.
-    "EH.W": "Excessive Heat Warning",      "EH.A": "Excessive Heat Watch",
-    "HZ.W": "Hard Freeze Warning",         "HZ.A": "Hard Freeze Watch",
-    "WC.W": "Wind Chill Warning",          "WC.A": "Wind Chill Watch",        "WC.Y": "Wind Chill Advisory",
+    "EH.W": "Excessive Heat Warning",
+    "EH.A": "Excessive Heat Watch",
+    "HZ.W": "Hard Freeze Warning",
+    "HZ.A": "Hard Freeze Watch",
+    "WC.W": "Wind Chill Warning",
+    "WC.A": "Wind Chill Watch",
+    "WC.Y": "Wind Chill Advisory",
     # Fire
-    "FW.W": "Red Flag Warning",            "FW.A": "Fire Weather Watch",
+    "FW.W": "Red Flag Warning",
+    "FW.A": "Fire Weather Watch",
     # Fog / Smoke / Dust
     "FG.Y": "Dense Fog Advisory",
     "ZF.Y": "Freezing Fog Advisory",
     "SM.Y": "Dense Smoke Advisory",
-    "DU.W": "Blowing Dust Warning",        "DU.Y": "Blowing Dust Advisory",
+    "DU.W": "Blowing Dust Warning",
+    "DU.Y": "Blowing Dust Advisory",
     "DS.W": "Dust Storm Warning",
     "BS.Y": "Blowing Snow Advisory",
     # Geophysical
-    "AV.W": "Avalanche Warning",           "AV.A": "Avalanche Watch",         "AV.Y": "Avalanche Advisory",
+    "AV.W": "Avalanche Warning",
+    "AV.A": "Avalanche Watch",
+    "AV.Y": "Avalanche Advisory",
     "EQ.W": "Earthquake Warning",
     "VO.W": "Volcano Warning",
     # Non-met (VTEC-issued)
@@ -322,6 +381,7 @@ VTEC_PARSE_RE = re.compile(
 # Data classes
 # ---------------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class ParsedVTEC:
     """
@@ -330,15 +390,16 @@ class ParsedVTEC:
     Attributes match the raw VTEC field order. All strings are uppercased
     and stripped exactly as they appear in the VTEC.
     """
-    kind: str        # O=Operational, T=Test, E=Experimental
-    action: str      # NEW, CON, EXT, EXA, EXB, UPG, CAN, EXP, COR, ROU
-    office: str      # WFO 4-letter, e.g. KLWX
-    phenomena: str   # 2-letter phenomena code, e.g. CF, TO, SV
+
+    kind: str  # O=Operational, T=Test, E=Experimental
+    action: str  # NEW, CON, EXT, EXA, EXB, UPG, CAN, EXP, COR, ROU
+    office: str  # WFO 4-letter, e.g. KLWX
+    phenomena: str  # 2-letter phenomena code, e.g. CF, TO, SV
     significance: str  # W, A, Y, S, F, O, N
-    etn: str         # event tracking number, zero-padded 4 digits
-    start: str       # as-parsed timestamp, e.g. 260325T1400Z
-    end: str         # as-parsed timestamp, e.g. 260325T1800Z
-    raw: str         # the original raw string this was parsed from
+    etn: str  # event tracking number, zero-padded 4 digits
+    start: str  # as-parsed timestamp, e.g. 260325T1400Z
+    end: str  # as-parsed timestamp, e.g. 260325T1800Z
+    raw: str  # the original raw string this was parsed from
 
     @property
     def phen_sig(self) -> str:
@@ -418,6 +479,7 @@ class ToneoutPolicy:
         Set of track_ids with CON/EXT/COR/ROU that are voice-only updates
         to active events. Useful for cycle expiry refresh.
     """
+
     mode: Literal["FULL", "VOICE"]
     same_code: str | None
     reason: str
@@ -437,6 +499,7 @@ class ToneoutPolicy:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 def parse_vtec(raw: str) -> ParsedVTEC | None:
     """
@@ -469,7 +532,7 @@ def parse_vtec_list(vtec_strings: list[str]) -> list[ParsedVTEC]:
     """
     seen: set[str] = set()
     out: list[ParsedVTEC] = []
-    for raw in (vtec_strings or []):
+    for raw in vtec_strings or []:
         v = parse_vtec(raw)
         if v is None:
             continue
@@ -540,9 +603,7 @@ def toneout_policy(vtec_strings: list[str]) -> ToneoutPolicy:
     # Case 2: all VTECs are voice-only significance
     if not eligible:
         sig_str = ",".join(sorted(voice_only_sigs))
-        labels = "/".join(
-            _SIG_LABELS.get(s, s) for s in sorted(voice_only_sigs)
-        )
+        labels = "/".join(_SIG_LABELS.get(s, s) for s in sorted(voice_only_sigs))
         return _no_policy(
             f"sig={sig_str}:{labels}:voice-only",
             primary=parsed[0],
@@ -587,7 +648,6 @@ def toneout_policy(vtec_strings: list[str]) -> ToneoutPolicy:
     )
 
 
-
 def same_codes_for_vtec(vtec_strings: list[str]) -> list[str]:
     """
     Return SAME/EAS event codes represented by parseable VTEC strings.
@@ -625,112 +685,134 @@ _TEST_VECTORS: list[tuple[str, str, str | None, str]] = [
     # (vtec_string, expected_mode, expected_same_code, label)
     (
         "/O.NEW.KLWX.CF.Y.0004.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "CF.Y NEW — today's bug: advisory must never get SAME tones",
     ),
     (
         "/O.NEW.KLWX.CF.W.0003.260325T1400Z-260325T1800Z/",
-        "FULL", "CFW",
+        "FULL",
+        "CFW",
         "CF.W NEW — Coastal Flood Warning, should FULL",
     ),
     (
         "/O.NEW.KLWX.FA.W.0003.260527T1515Z-260527T1900Z/",
-        "FULL", "FLW",
+        "FULL",
+        "FLW",
         "FA.W NEW — Areal Flood Warning carried in FLW product, should FULL as FLW",
     ),
     (
         "/O.NEW.KLWX.CF.A.0001.260325T1400Z-260325T1800Z/",
-        "FULL", "CFA",
+        "FULL",
+        "CFA",
         "CF.A NEW — Coastal Flood Watch, should FULL",
     ),
     (
         "/O.CON.KLWX.CF.W.0003.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "CF.W CON — continuation of warning, non-FULL action",
     ),
     (
         "/O.NEW.KLWX.FZ.W.0001.260325T1400Z-260325T1800Z/",
-        "FULL", "FZW",
+        "FULL",
+        "FZW",
         "FZ.W NEW — Freeze Warning, should FULL when policy enables it",
     ),
     (
         "/O.NEW.KLWX.FZ.A.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "FZ.A NEW — Freeze Watch is classified but policy-voice-only",
     ),
     (
         "/O.NEW.KLWX.XH.W.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "XH.W NEW — Extreme Heat Warning, should VOICE",
     ),
     (
         "/O.NEW.KLWX.XH.A.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "XH.A NEW — Extreme Heat Watch, should VOICE",
     ),
     (
         "/O.NEW.KLWX.EC.W.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "EC.W NEW — Extreme Cold Warning, should VOICE",
     ),
     (
         "/O.NEW.KLWX.EC.A.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "EC.A NEW — Extreme Cold Watch, should VOICE",
     ),
     (
         "/O.NEW.KLWX.CW.Y.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "CW.Y NEW — Cold Weather Advisory remains voice-only",
     ),
     (
         "/O.NEW.KLWX.EH.W.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "EH.W NEW — legacy Excessive Heat Warning alias, should still VOICE",
     ),
     (
         "/O.NEW.KLWX.HZ.A.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "HZ.A NEW — legacy Hard Freeze Watch alias, should remain policy-voice-only",
     ),
     (
         "/O.NEW.KLWX.WC.W.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "WC.W NEW — legacy Wind Chill Warning alias, should map to Extreme Cold",
     ),
     (
         "/O.NEW.KLWX.TO.W.0012.260325T1800Z-260325T2000Z/",
-        "FULL", "TOR",
+        "FULL",
+        "TOR",
         "TO.W NEW — Tornado Warning, should FULL",
     ),
     (
         "/O.NEW.KLWX.SV.W.0045.260325T1800Z-260325T2100Z/",
-        "FULL", "SVR",
+        "FULL",
+        "SVR",
         "SV.W NEW — Severe Thunderstorm Warning, should FULL",
     ),
     (
         "/O.NEW.KLWX.FF.Y.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "FF.Y NEW — Flash Flood Advisory, voice-only",
     ),
     (
         "/O.EXA.KLWX.WS.W.0002.260325T0000Z-260326T1200Z/",
-        "FULL", "WSW",
+        "FULL",
+        "WSW",
         "WS.W EXA — area extension, should FULL",
     ),
     (
         "/O.CAN.KLWX.TO.W.0012.260325T1800Z-260325T2000Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "TO.W CAN — cancellation is voice-only, track goes to cancel_tracks",
     ),
     (
         "/O.NEW.KLWX.SP.S.0001.260325T1400Z-260325T1800Z/",
-        "VOICE", None,
+        "VOICE",
+        None,
         "SP.S NEW — Special Weather Statement, S=Statement is voice-only",
     ),
     (
         "not a vtec string at all",
-        "VOICE", None,
+        "VOICE",
+        None,
         "No VTEC — should return no-vtec",
     ),
 ]
@@ -762,6 +844,7 @@ def _run_tests() -> int:
 # ---------------------------------------------------------------------------
 # CLI entry point
 # ---------------------------------------------------------------------------
+
 
 def _cli() -> None:
     """

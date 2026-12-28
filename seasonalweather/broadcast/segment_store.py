@@ -1094,9 +1094,7 @@ class SegmentStore:
         previous_entry = self._validated_previous_entry(journal.get("previous_entry"), key=key, previous=previous)
         return key, target, previous, command_id, committed, publication_won, previous_entry
 
-    def _validated_previous_entry(
-        self, raw: object, *, key: str, previous: Path | None
-    ) -> dict[str, Any] | None:
+    def _validated_previous_entry(self, raw: object, *, key: str, previous: Path | None) -> dict[str, Any] | None:
         if raw is None:
             return None
         if not isinstance(raw, dict) or previous is None:
@@ -1368,9 +1366,7 @@ class SegmentStore:
             return False
         return True
 
-    def _restore_previous_entry(
-        self, key: str, previous: Path | None, previous_entry: dict[str, Any] | None
-    ) -> bool:
+    def _restore_previous_entry(self, key: str, previous: Path | None, previous_entry: dict[str, Any] | None) -> bool:
         if previous is None or previous_entry is None or not previous.is_file():
             return False
         restored = _entry_from_payload(dict(previous_entry))

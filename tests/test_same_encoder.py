@@ -59,6 +59,7 @@ def test_render_same_bursts_wav_writes_stereo_pcm(tmp_path) -> None:
         assert wf.getframerate() == 48000
         assert wf.getnframes() > 0
 
+
 from types import SimpleNamespace
 
 import pytest

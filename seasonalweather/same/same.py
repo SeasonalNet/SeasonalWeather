@@ -23,16 +23,16 @@ from typing import Any, Iterable, List, Sequence, Tuple
 
 
 # NWSI 10-1712 Appendix A (SAME on NWR)
-SAME_BITRATE = 520.83               # bits per second
+SAME_BITRATE = 520.83  # bits per second
 SAME_BIT_PERIOD = 1.0 / SAME_BITRATE
-SAME_FREQ_ZERO = 1562.5             # logic 0
-SAME_FREQ_ONE = 2083.3              # logic 1
+SAME_FREQ_ZERO = 1562.5  # logic 0
+SAME_FREQ_ONE = 2083.3  # logic 1
 SAME_PREAMBLE_BYTE = 0xAB
-SAME_PREAMBLE_LEN = 16              # bytes
-SAME_MAX_LOCS = 31                  # max PSSCCC blocks per header
+SAME_PREAMBLE_LEN = 16  # bytes
+SAME_MAX_LOCS = 31  # max PSSCCC blocks per header
 
 DEFAULT_ORG = "WXR"
-DEFAULT_SENDER = "SEASNWXR"         # must be 8 chars in the header; we clamp/pad
+DEFAULT_SENDER = "SEASNWXR"  # must be 8 chars in the header; we clamp/pad
 
 log = logging.getLogger(__name__)
 

@@ -68,9 +68,7 @@ def _union(items: list[_Symbols]) -> _Symbols:
 
 class _Parser:
     _ESCAPED_LITERAL = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
-    _SUPPORTED_ESCAPES = frozenset(
-        "abBdfnNrsStuvwWxUDAZz0123456789"
-    )
+    _SUPPORTED_ESCAPES = frozenset("abBdfnNrsStuvwWxUDAZz0123456789")
 
     def __init__(self, pattern: str, flags: int = 0) -> None:
         self.pattern = pattern

@@ -208,6 +208,7 @@ class ActiveAlert:
     first_aired: str | None = None
     last_aired: str | None = None
     airing_count: int = 0
+    created_at: str | None = None
 
     # ------------------------------------------------------------------
     # Helpers
@@ -370,12 +371,14 @@ class AlertTracker:
         prev = self._alerts.get(alert.id)
         if prev is not None:
             # Preserve original chronology so updates do not jump the queue.
+            alert.created_at = prev.created_at or alert.created_at
             alert.issued = prev.issued or alert.issued
             alert.first_aired = prev.first_aired or alert.first_aired
             alert.last_aired = prev.last_aired or alert.last_aired
             alert.airing_count = max(int(prev.airing_count or 0), int(alert.airing_count or 0))
             if alert.watch_number is None:
                 alert.watch_number = prev.watch_number
+        alert.created_at = alert.created_at or dt.datetime.now(dt.UTC).isoformat()
         self._remove_shadowed_ern_relays_for(alert)
         self._alerts[alert.id] = alert
         self._persist()
@@ -432,6 +435,44 @@ class AlertTracker:
 
     def has_active(self, now: dt.datetime | None = None) -> bool:
         return bool(self.get_active(now))
+
+    def has_recent_authoritative_match(
+        self,
+        *,
+        code: str,
+        same_locs: list[str],
+        now: dt.datetime,
+        within_seconds: int,
+    ) -> bool:
+        """Match a recent authoritative alert that covers this ERN SAME relay."""
+        event_code = code.strip().upper()
+        relay_locs = self._loc_set(same_locs)
+        if not event_code or not relay_locs or within_seconds <= 0:
+            return False
+        now_utc = now.astimezone(dt.UTC) if now.tzinfo is not None else now.replace(tzinfo=dt.UTC)
+        return any(
+            self._recent_alert_matches(alert, event_code, relay_locs, now_utc, within_seconds)
+            for alert in self.get_active(now_utc)
+        )
+
+    def _recent_alert_matches(
+        self,
+        alert: ActiveAlert,
+        event_code: str,
+        relay_locs: set[str],
+        now_utc: dt.datetime,
+        within_seconds: int,
+    ) -> bool:
+        if (alert.source or "").strip().upper() not in {"CAP", "NWWS", "IPAWS"}:
+            return False
+        if (alert.code or "").strip().upper() != event_code:
+            return False
+        if not relay_locs.issubset(self._loc_set(alert.same_locs)):
+            return False
+        return any(
+            timestamp and 0 <= (now_utc - _parse_iso_dt(timestamp)).total_seconds() <= within_seconds
+            for timestamp in (alert.created_at, alert.first_aired)
+        )
 
     def is_known(self, alert_id: str) -> bool:
         return alert_id in self._alerts
@@ -517,7 +558,7 @@ class AlertTracker:
             payload = []
             for alert in self._alerts.values():
                 raw = asdict(alert)
-                raw.setdefault("created_at", alert.issued or now_iso)
+                raw["created_at"] = alert.created_at or alert.issued or now_iso
                 raw["updated_at"] = now_iso
                 payload.append(raw)
             self._repo.replace_active_alerts(payload)

@@ -4,6 +4,7 @@ Entry-point wrapper for the SeasonalWeather inject/debug tool.
 - `python -m seasonalweather.cli.inject ...` works (calls main)
 - future packaging can point console_scripts at seasonalweather.cli.inject:main
 """
+
 import runpy
 
 

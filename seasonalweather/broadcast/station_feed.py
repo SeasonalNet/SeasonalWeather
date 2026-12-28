@@ -50,8 +50,6 @@ def _uniq_strs(values: Any) -> List[str]:
     return out
 
 
-
-
 def build_station_feed_payload(
     *,
     station_id: str,
@@ -75,7 +73,7 @@ def build_station_feed_payload(
         d["severity"] = _clamp(d.get("severity"), 24) or "Unknown"
         d["urgency"] = _clamp(d.get("urgency"), 24) or "Unknown"
         d["certainty"] = _clamp(d.get("certainty"), 24) or "Unknown"
-        d["area"] = (d.get("area") or "")
+        d["area"] = d.get("area") or ""
         d["sameCodes"] = _uniq_strs(d.get("sameCodes"))
         out_alerts.append(d)
 

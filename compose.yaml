@@ -97,6 +97,7 @@ services:
       SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
       SEASONALWEATHER_WORKER_ID: ${SEASONALWEATHER_ROUTINE_WORKER_ID:-routine-worker}
       SEASONALWEATHER_WORKER_PROFILE: routine-worker
+      SEASONALWEATHER_WORKER_TTS_VOICE: ${SEASONALWEATHER_ROUTINE_TTS_VOICE:-}
       SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/seasonalweather-worker-health.json
     volumes:
       - type: volume
@@ -152,6 +153,7 @@ services:
       SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
       SEASONALWEATHER_WORKER_ID: ${SEASONALWEATHER_ESPEAK_WORKER_ID:-espeak-worker}
       SEASONALWEATHER_WORKER_PROFILE: espeak
+      SEASONALWEATHER_WORKER_TTS_VOICE: ${SEASONALWEATHER_ESPEAK_TTS_VOICE:-}
       SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/seasonalweather-espeak-worker-health.json
     volumes:
       - type: volume
@@ -207,6 +209,7 @@ services:
       SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
       SEASONALWEATHER_WORKER_ID: ${SEASONALWEATHER_PIPER_WORKER_ID:-piper-worker}
       SEASONALWEATHER_WORKER_PROFILE: piper
+      SEASONALWEATHER_WORKER_TTS_VOICE: ${SEASONALWEATHER_PIPER_TTS_VOICE:-}
       SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/seasonalweather-piper-worker-health.json
       PIPER_MODEL_DIR: /opt/piper/models
     volumes:
@@ -267,6 +270,7 @@ services:
       SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
       SEASONALWEATHER_WORKER_ID: ${SEASONALWEATHER_FESTIVAL_WORKER_ID:-festival-worker}
       SEASONALWEATHER_WORKER_PROFILE: festival
+      SEASONALWEATHER_WORKER_TTS_VOICE: ${SEASONALWEATHER_FESTIVAL_TTS_VOICE:-}
       SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/seasonalweather-festival-worker-health.json
     volumes:
       - type: volume
@@ -322,6 +326,7 @@ services:
       SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
       SEASONALWEATHER_WORKER_ID: ${SEASONALWEATHER_DECTALK_WORKER_ID:-dectalk-worker}
       SEASONALWEATHER_WORKER_PROFILE: dectalk
+      SEASONALWEATHER_WORKER_TTS_VOICE: ${SEASONALWEATHER_DECTALK_TTS_VOICE:-}
       SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/seasonalweather-dectalk-worker-health.json
     volumes:
       - type: volume
@@ -377,6 +382,7 @@ services:
       SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
       SEASONALWEATHER_WORKER_ID: ${SEASONALWEATHER_LEGACY_TTS_WORKER_ID:-legacy-tts-worker}
       SEASONALWEATHER_WORKER_PROFILE: legacy-tts
+      SEASONALWEATHER_WORKER_TTS_VOICE: ${SEASONALWEATHER_LEGACY_TTS_VOICE:-}
       SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/seasonalweather-legacy-tts-worker-health.json
     volumes:
       - type: volume
@@ -429,6 +435,7 @@ services:
       SEASONALWEATHER_CONTROLLER_URL: ws://controller:9080/v1/workers/connect
       SEASONALWEATHER_WORKER_ID: ${SEASONALWEATHER_VOICETEXT_PAUL_WORKER_ID:-voicetext-paul-worker}
       SEASONALWEATHER_WORKER_PROFILE: voicetext-paul
+      SEASONALWEATHER_WORKER_TTS_VOICE: ${SEASONALWEATHER_VT_PAUL_TTS_VOICE:-}
       SEASONALWEATHER_WORKER_HEALTH_FILE: /tmp/seasonalweather-voicetext-paul-worker-health.json
       DISPLAY: :99
       HOME: /tmp/voicetext/home

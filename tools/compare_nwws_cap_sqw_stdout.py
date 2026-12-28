@@ -99,20 +99,19 @@ def find_markers(label: str, text: str) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--product-id", default="4e0f4648-90b8-4cad-a03b-70250d76e366",
-                    help="NWS product UUID (from your logs).")
-    ap.add_argument("--cap-area", default="DC,MD,PA,VA,WV",
-                    help="CAP active area list (comma separated).")
-    ap.add_argument("--cap-match-vtec", default="KCTP.SQ.W.0020",
-                    help="Substring to find in CAP VTEC parameter (track id).")
-    ap.add_argument("--cap-match-sent", default="2026-01-11T16:00:00-05:00",
-                    help="Optional CAP sent timestamp to match.")
-    ap.add_argument("--cap-match-event", default="Snow Squall Warning",
-                    help="Optional CAP event name to match.")
-    ap.add_argument("--max-product-chars", type=int, default=8000,
-                    help="How much of the raw productText to print.")
-    ap.add_argument("--no-cap", action="store_true",
-                    help="Skip CAP fetch (NWWS only).")
+    ap.add_argument(
+        "--product-id", default="4e0f4648-90b8-4cad-a03b-70250d76e366", help="NWS product UUID (from your logs)."
+    )
+    ap.add_argument("--cap-area", default="DC,MD,PA,VA,WV", help="CAP active area list (comma separated).")
+    ap.add_argument(
+        "--cap-match-vtec", default="KCTP.SQ.W.0020", help="Substring to find in CAP VTEC parameter (track id)."
+    )
+    ap.add_argument(
+        "--cap-match-sent", default="2026-01-11T16:00:00-05:00", help="Optional CAP sent timestamp to match."
+    )
+    ap.add_argument("--cap-match-event", default="Snow Squall Warning", help="Optional CAP event name to match.")
+    ap.add_argument("--max-product-chars", type=int, default=8000, help="How much of the raw productText to print.")
+    ap.add_argument("--no-cap", action="store_true", help="Skip CAP fetch (NWWS only).")
     args = ap.parse_args()
 
     ua = _ua()
@@ -128,12 +127,7 @@ def main() -> int:
         print(f"[FAIL] Could not fetch product JSON: {prod_url}\n{e}")
         return 2
 
-    product_text = (
-        prod.get("productText")
-        or prod.get("product_text")
-        or prod.get("productText", "")
-        or ""
-    )
+    product_text = prod.get("productText") or prod.get("product_text") or prod.get("productText", "") or ""
 
     print("\n==================== NWWS / PRODUCT JSON ====================")
     print(f"product_url: {prod_url}")

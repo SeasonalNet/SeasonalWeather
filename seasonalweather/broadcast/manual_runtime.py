@@ -19,7 +19,7 @@ class ManualOriginationRuntime:
     the actual manual-origination side effects live here instead of in main.py.
     """
 
-    def __init__(self, orchestrator: "Orchestrator") -> None:
+    def __init__(self, orchestrator: Orchestrator) -> None:
         self.orch = orchestrator
 
     def manual_full_eas_should_heighten(self) -> bool:
@@ -103,10 +103,7 @@ class ManualOriginationRuntime:
             except Exception:
                 manual_area_text = ""
         if not manual_area_text:
-            manual_area_text = (
-                str(self.orch.cfg.station.service_area_name or "Unknown area").strip()
-                or "Unknown area"
-            )
+            manual_area_text = str(self.orch.cfg.station.service_area_name or "Unknown area").strip() or "Unknown area"
         _station_feed_note_manual(
             event_code=event_code,
             headline=headline,

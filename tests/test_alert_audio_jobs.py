@@ -47,12 +47,8 @@ def test_alert_audio_dispatcher_prioritizes_full_before_voice(tmp_path: Path) ->
         async def push(path: Path) -> None:
             events.append(f"push:{path.name}")
 
-        voice_task = asyncio.create_task(
-            disp.render_and_push_voice(source="voice", render=render_voice, push=push)
-        )
-        full_task = asyncio.create_task(
-            disp.render_and_push_full(source="full", render=render_full, push=push)
-        )
+        voice_task = asyncio.create_task(disp.render_and_push_voice(source="voice", render=render_voice, push=push))
+        full_task = asyncio.create_task(disp.render_and_push_full(source="full", render=render_full, push=push))
 
         await asyncio.gather(voice_task, full_task)
         lifecycle.request_shutdown()

@@ -599,7 +599,7 @@ def _wire_from_slixmpp_message(message: Any) -> NwwsWireMessage:
 
 
 def _bounded_message_field(message: Any, name: str, limit: int) -> str:
-    value = message.get(name)
+    value: object = message.get(name)
     if value is None:
         return ""
     if isinstance(value, bytes):
@@ -609,6 +609,9 @@ def _bounded_message_field(message: Any, name: str, limit: int) -> str:
             return value.decode("utf-8")
         except UnicodeDecodeError:
             raise NwwsProtocolError(f"NWWS stanza {name} was not valid UTF-8") from None
+    value_type = type(value)
+    if name == "from" and value_type.__module__ == "slixmpp.jid" and value_type.__name__ == "JID":
+        value = str(value)
     if not isinstance(value, str):
         raise NwwsProtocolError(f"NWWS stanza {name} had an unsupported type")
     if len(value.encode("utf-8")) > limit:

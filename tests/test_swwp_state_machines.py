@@ -185,6 +185,8 @@ def assignment() -> JobAssignmentPayload:
         payload={
             "content_ref": "content_00000001",
             "voice_profile_ref": "profile_00000001",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "output_format": "wav",
             "config_generation": 7,
         },
@@ -557,6 +559,8 @@ def test_real_p1_07_adapter_leases_before_delivery_and_commits_before_ack(tmp_pa
         payload={
             "content_ref": "content_00000001",
             "voice_profile_ref": "profile_00000001",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "output_format": "wav",
             "config_generation": 7,
         },
@@ -623,6 +627,8 @@ def test_real_p1_07_adapter_leases_before_delivery_and_commits_before_ack(tmp_pa
         payload={
             "content_ref": "content_00000002",
             "voice_profile_ref": "profile_00000001",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "output_format": "wav",
             "config_generation": 7,
         },

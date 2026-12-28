@@ -29,15 +29,18 @@ def test_next_day_policy_advances_by_calendar_days() -> None:
         max_postpone_days=2,
     ) == dt.datetime(2026, 4, 30, 11, 0, tzinfo=dt.timezone.utc)
 
-    assert _next_postpone_attempt(
-        policy="next_day",
-        scheduled=scheduled,
-        now=now,
-        blocked_count=2,
-        postpone=dt.timedelta(minutes=15),
-        deadline=scheduled,
-        max_postpone_days=2,
-    ) is None
+    assert (
+        _next_postpone_attempt(
+            policy="next_day",
+            scheduled=scheduled,
+            now=now,
+            blocked_count=2,
+            postpone=dt.timedelta(minutes=15),
+            deadline=scheduled,
+            max_postpone_days=2,
+        )
+        is None
+    )
 
 
 def test_delay_window_policy_respects_deadline() -> None:
@@ -53,15 +56,18 @@ def test_delay_window_policy_respects_deadline() -> None:
         max_postpone_days=0,
     ) == dt.datetime(2026, 4, 29, 11, 35, tzinfo=dt.timezone.utc)
 
-    assert _next_postpone_attempt(
-        policy="delay_window",
-        scheduled=scheduled,
-        now=scheduled + dt.timedelta(minutes=55),
-        blocked_count=0,
-        postpone=dt.timedelta(minutes=15),
-        deadline=scheduled + dt.timedelta(hours=1),
-        max_postpone_days=0,
-    ) is None
+    assert (
+        _next_postpone_attempt(
+            policy="delay_window",
+            scheduled=scheduled,
+            now=scheduled + dt.timedelta(minutes=55),
+            blocked_count=0,
+            postpone=dt.timedelta(minutes=15),
+            deadline=scheduled + dt.timedelta(hours=1),
+            max_postpone_days=0,
+        )
+        is None
+    )
 
 
 def test_default_test_scripts_are_outside_main() -> None:

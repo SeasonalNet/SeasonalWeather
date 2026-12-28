@@ -13,12 +13,12 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 
 
 # SAME / EAS AFSK parameters (spec)
-SAME_BITRATE = 520.83          # bits/sec
-SAME_MARK_HZ = 2083.3          # logic 1
-SAME_SPACE_HZ = 1562.5         # logic 0
+SAME_BITRATE = 520.83  # bits/sec
+SAME_MARK_HZ = 2083.3  # logic 1
+SAME_SPACE_HZ = 1562.5  # logic 0
 SAME_PREAMBLE_BYTE = 0xAB
-SAME_PREAMBLE_LEN = 16         # bytes (16 * 0xAB)
-SAME_MAX_LOCS = 31             # max PSSCCC blocks per header (spec)
+SAME_PREAMBLE_LEN = 16  # bytes (16 * 0xAB)
+SAME_MAX_LOCS = 31  # max PSSCCC blocks per header (spec)
 
 # Header parsing (fairly strict, but sender allows spaces and '/')
 HEADER_RE = re.compile(
@@ -37,10 +37,10 @@ EPS = 1e-12
 
 @dataclass(frozen=True)
 class DecodedSAME:
-    kind: str               # "header" or "eom"
-    text: str               # raw decoded text (e.g., ZCZC-...- or NNNN)
-    start_seconds: float    # approximate start time in file
-    confidence: float       # 0..1-ish (higher = cleaner)
+    kind: str  # "header" or "eom"
+    text: str  # raw decoded text (e.g., ZCZC-...- or NNNN)
+    start_seconds: float  # approximate start time in file
+    confidence: float  # 0..1-ish (higher = cleaner)
 
     # Parsed fields (header only)
     org: Optional[str] = None
@@ -155,6 +155,7 @@ class _BitReader:
     Bit-timed reader matching SAME's 520.83 bps using a fractional-sample accumulator.
     This mirrors how your encoder renders bits, so boundaries stay aligned.
     """
+
     __slots__ = ("_x", "_sr", "_spb", "_i", "_acc", "_c_space", "_c_mark")
 
     def __init__(
@@ -239,8 +240,8 @@ def _find_candidate_regions(
     if not x:
         return []
 
-    block = max(256, int(sr * 0.02))     # 20 ms
-    step = max(128, block // 2)          # 50% overlap
+    block = max(256, int(sr * 0.02))  # 20 ms
+    step = max(128, block // 2)  # 50% overlap
 
     scores: List[Tuple[int, float]] = []
     for i in range(0, len(x) - block, step):
@@ -389,13 +390,13 @@ def decode_same_wav(
 
     hits: List[DecodedSAME] = []
 
-    for (rs, re_) in regions:
+    for rs, re_ in regions:
         # Give ourselves a little runway before the region to catch the true start
         rs2 = max(0, rs - int(sr * 0.25))
         re2 = min(len(x), re_ + int(sr * 0.05))
 
         # Fine scan for preamble starts
-        last_accept = -10**9
+        last_accept = -(10**9)
         for s in range(rs2, re2, fine_step):
             # De-duplicate near-identical starts
             if s - last_accept < int(spb * 8):  # within ~1 byte window

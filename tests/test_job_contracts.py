@@ -48,6 +48,8 @@ def _job(**updates: object) -> JobRecord:
         "payload": {
             "content_ref": "content_01234567",
             "voice_profile_ref": "voice_01234567",
+            "engine": "espeak-ng",
+            "voice": "en-us",
             "output_format": "wav",
             "config_generation": 4,
         },

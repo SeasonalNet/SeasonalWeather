@@ -51,13 +51,13 @@ from seasonalweather.validation import (
     validate_compiled,
     validate_wav_upload,
 )
-from seasonalweather.validation.admission import AdmissionField
 from seasonalweather.validation import (
     verify_report as _verify_report,
 )
 from seasonalweather.validation import (
     verify_report_mapping as _verify_report_mapping,
 )
+from seasonalweather.validation.admission import AdmissionField
 from seasonalweather.validation.candidate_identity import complete_candidate_sha256
 from seasonalweather.validation.paths import DiagnosticPath, PathKind
 from seasonalweather.validation.pipeline import (
@@ -566,6 +566,28 @@ def test_deprecation_and_suggestion_are_separate_nonblocking_phases() -> None:
     assert report.decision.valid
 
 
+def test_all_documented_ignored_configuration_fields_emit_swcfg0002() -> None:
+    report = _report()
+
+    deprecations = {
+        issue.validator_rule_id: issue for issue in report.issues if issue.phase is ValidationStage.DEPRECATION
+    }
+    expected_rules = {
+        "deprecation.cycle.hwo_max_chars_heightened",
+        "deprecation.cycle.afd_max_chars_heightened",
+        "deprecation.cycle.syn_max_chars_heightened",
+        "deprecation.cap.full_cooldown_seconds",
+        "deprecation.cap.voice_cooldown_seconds",
+    }
+
+    assert set(deprecations) == expected_rules
+    for issue in deprecations.values():
+        assert issue.code == "SWCFG0002"
+        assert not issue.blocking
+        assert len(issue.fixes) == 1
+        assert issue.fixes[0].operation.value == "remove"
+
+
 def test_compatibility_failure_is_not_a_preflight_outage() -> None:
     current = CompatibilityIdentity(
         software_version="0.17.0",
@@ -846,7 +868,7 @@ def test_stamp_report_json_and_defensive_immutability_are_deterministic() -> Non
         expected_candidate_sha256=first.candidate.sha256,
     ).accepted
     with pytest.raises(FrozenInstanceError):
-        setattr(first.candidate, "sha256", "0" * 64)
+        first.candidate.sha256 = "0" * 64
 
 
 def test_report_verification_rejects_hash_staleness_and_contradiction() -> None:
@@ -992,7 +1014,9 @@ def test_two_source_candidate_identity_round_trips_in_both_orders_and_external_a
     assert forward == reverse
 
     clean_text = "\n".join(
-        line for line in EXAMPLE.read_text(encoding="utf-8").splitlines() if "max_chars_heightened" not in line
+        line
+        for line in EXAMPLE.read_text(encoding="utf-8").splitlines()
+        if "max_chars_heightened" not in line and "Legacy; ignored" not in line
     )
     clean_text += "\n"
     base = _report(clean_text)
@@ -1545,6 +1569,9 @@ def test_validator_stamp_records_all_executed_unique_rules_and_canonical_schema_
     assert "semantic.lifecycle.total_covers_stage" in rules
     assert "deprecation.cycle.hwo_max_chars_heightened" in rules
     assert "deprecation.cycle.afd_max_chars_heightened" in rules
+    assert "deprecation.cycle.syn_max_chars_heightened" in rules
+    assert "deprecation.cap.full_cooldown_seconds" in rules
+    assert "deprecation.cap.voice_cooldown_seconds" in rules
     assert len(rules) == len(set(rules))
     assert report.stamp.supported_config_schema.minimum == min(SUPPORTED_CONFIG_SCHEMAS)
     assert report.stamp.supported_config_schema.maximum == max(SUPPORTED_CONFIG_SCHEMAS)

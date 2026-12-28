@@ -71,6 +71,8 @@ def test_job_admission_requires_lifecycle_generation_and_deadline() -> None:
     payload = {
         "content_ref": "content_01234567",
         "voice_profile_ref": "voice_01234567",
+        "engine": "espeak-ng",
+        "voice": "en-us",
         "output_format": "wav",
         "config_generation": 3,
     }

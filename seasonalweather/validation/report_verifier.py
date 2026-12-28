@@ -990,6 +990,21 @@ def _registered_fix_spec(
             ("cycle", "afd", "max_chars_heightened"),
             ("Remove when configuration schema 1 compatibility is retired.",),
         ),
+        "deprecation.cycle.syn_max_chars_heightened": (
+            FixOperation.REMOVE,
+            ("cycle", "syn", "max_chars_heightened"),
+            ("Remove when configuration schema 1 compatibility is retired.",),
+        ),
+        "deprecation.cap.full_cooldown_seconds": (
+            FixOperation.REMOVE,
+            ("cap", "full", "cooldown_seconds"),
+            ("Remove when configuration schema 1 compatibility is retired.",),
+        ),
+        "deprecation.cap.voice_cooldown_seconds": (
+            FixOperation.REMOVE,
+            ("cap", "voice", "cooldown_seconds"),
+            ("Remove when configuration schema 1 compatibility is retired.",),
+        ),
         "advisory.tts.espeak_ng_alias": (
             FixOperation.REPLACE,
             ("tts", "backend"),

@@ -408,10 +408,7 @@ class ReloadResult:
     message: str = ""
 
     def __post_init__(self) -> None:
-        frozen_paths = {
-            str(key): tuple(str(item) for item in value)
-            for key, value in self.changed_paths.items()
-        }
+        frozen_paths = {str(key): tuple(str(item) for item in value) for key, value in self.changed_paths.items()}
         object.__setattr__(self, "changed_paths", MappingProxyType(dict(sorted(frozen_paths.items()))))
         object.__setattr__(self, "warning_identities", tuple(self.warning_identities))
         object.__setattr__(self, "diagnostic_codes", tuple(self.diagnostic_codes))

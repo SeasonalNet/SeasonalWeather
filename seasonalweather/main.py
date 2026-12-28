@@ -181,8 +181,8 @@ class Orchestrator:
         self.api = NWSApi(metrics=metrics)
         _sf_set_nws_api(self.api)
         self.telnet = LiquidsoapTelnet(
-            host=cfg.network.liquidsoap.host,
-            port=cfg.network.liquidsoap.port,
+            host=cfg.secrets.liquidsoap_host,
+            port=cfg.secrets.liquidsoap_port,
             timeout=cfg.network.liquidsoap.timeout_seconds,
         )
 
@@ -296,9 +296,6 @@ class Orchestrator:
 
         # CAP queue (only used if CAP enabled and import succeeded)
         self.cap_queue: asyncio.Queue[CapAlertEvent] = asyncio.Queue(maxsize=200)
-        self._cap_voice_last_by_key: dict[tuple[str, str], dt.datetime] = {}
-        self._cap_full_last_by_key: dict[tuple[str, str], dt.datetime] = {}
-
         # IPAWS queue (only used if IPAWS enabled and import succeeded)
         self.ipaws_queue: asyncio.Queue[IpawsCapEvent] = asyncio.Queue(maxsize=200)
 
@@ -306,7 +303,6 @@ class Orchestrator:
         self.ern_queue: asyncio.Queue[ErnSameEvent] = asyncio.Queue(maxsize=200)
 
         # ERN relay cooldown (on-air)
-        self._ern_relay_last_any_at: dt.datetime | None = None
 
         # Prevent concurrent cycle flush/push from overlapping.
         self._cycle_lock = asyncio.Lock()
@@ -316,7 +312,7 @@ class Orchestrator:
         # --- Cross-source dedupe (NWWS vs CAP) ---
         self._dedupe_ttl_seconds = cfg.dedupe.ttl_seconds
         self._dedupe_lock = asyncio.Lock()
-        self._recent_air_keys: dict[str, dt.datetime] = {}
+        self._recent_air_keys: dict[str, tuple[dt.datetime, float]] = {}
 
         # --- NWWS decision visibility counters ---
         self._nwws_seen = 0
@@ -990,27 +986,27 @@ class Orchestrator:
 
     async def _dedupe_prune(self) -> None:
         now = dt.datetime.now(tz=self._tz)
-        ttl = float(self._dedupe_ttl_seconds)
         dead: list[str] = []
-        for k, ts in self._recent_air_keys.items():
+        for k, (ts, ttl) in self._recent_air_keys.items():
             if (now - ts).total_seconds() > ttl:
                 dead.append(k)
         for k in dead:
-            self._recent_air_keys.pop(k, None)
+            del self._recent_air_keys[k]
 
-    async def _dedupe_reserve(self, keys: list[str]) -> tuple[bool, str]:
+    async def _dedupe_reserve(self, keys: list[str], *, ttl_seconds: float | None = None) -> tuple[bool, str]:
         """
         Reserve dedupe keys *before* airing to avoid races.
         If we later fail to air, caller should release.
         """
         now = dt.datetime.now(tz=self._tz)
+        ttl = float(self._dedupe_ttl_seconds if ttl_seconds is None else ttl_seconds)
         async with self._dedupe_lock:
             await self._dedupe_prune()
             for k in keys:
                 if k in self._recent_air_keys:
                     return (False, k)
             for k in keys:
-                self._recent_air_keys[k] = now
+                self._recent_air_keys[k] = (now, ttl)
             return (True, "")
 
     async def _dedupe_release(self, keys: list[str]) -> None:

@@ -50,7 +50,7 @@ def capability_record(*, available: int = 1) -> CapabilityRecord:
         accepting_new_jobs=True,
         total_capacity=1,
         reported_available=available,
-        parameters={"format": "wav"},
+        parameters={"format": "wav", "profiles": "espeak-ng", "voices": ("en-us",)},
         validity_seconds=60,
         observed_at=NOW,
         published_at=NOW,
@@ -105,12 +105,20 @@ def runtime(tmp_path: Path):
     return clock, repository, jobs, registry, service, manifest
 
 
-def admit_tts(jobs: DurableJobService, suffix: str):
+def admit_tts(
+    jobs: DurableJobService,
+    suffix: str,
+    *,
+    engine: str = "espeak-ng",
+    voice: str = "en-us",
+):
     return jobs.admit(
         job_type=JobType.TTS_SYNTHESIZE,
         payload={
             "content_ref": f"content_{suffix}",
             "voice_profile_ref": "profile_default_0001",
+            "engine": engine,
+            "voice": voice,
             "output_format": "wav",
             "config_generation": 7,
         },
@@ -225,6 +233,115 @@ def test_deterministic_worker_order_prefers_capacity_then_identity(
         "worker_00000001",
     ]
     assert registry.snapshot("worker_00000002", NOW).effective_capacity["tts.synthesis.v1"] == 2
+
+
+def test_tts_jobs_are_qualified_by_engine_and_voice(tmp_path: Path) -> None:
+    _, _, jobs, registry, service, _ = runtime(tmp_path)
+    wrong_voice_job = admit_tts(jobs, "wrong-voice", voice="en-gb")
+
+    assert (
+        service.acquire(
+            owner="worker_00000001",
+            queues=(QueueClass.ROUTINE,),
+            executors=(ExecutorClass.ROUTINE_WORKER,),
+            capabilities=(),
+        )
+        is None
+    )
+    assert wrong_voice_job.job.status is JobStatus.PENDING
+
+    piper_job = admit_tts(jobs, "piper", engine="piper", voice="en_US-lessac-medium")
+
+    assert (
+        service.acquire(
+            owner="worker_00000001",
+            queues=(QueueClass.ROUTINE,),
+            executors=(ExecutorClass.ROUTINE_WORKER,),
+            capabilities=(),
+        )
+        is None
+    )
+    assert piper_job.job.status is JobStatus.PENDING
+
+    piper_manifest = CapabilityManifest.create(
+        epoch=1,
+        records=(
+            capability_record().model_copy(
+                update={"parameters": {"format": "wav", "profiles": "piper", "voices": ("en_US-lessac-medium",)}}
+            ),
+        ),
+    )
+    service.register(
+        worker_id="worker_00000002",
+        worker_instance_id="instance_00000002",
+        session_id="session_00000002",
+        manifest=piper_manifest,
+        authorized_capabilities=frozenset({"tts.synthesis.v1"}),
+        authorized_job_types=frozenset({JobType.TTS_SYNTHESIZE}),
+        payload_versions={JobType.TTS_SYNTHESIZE: 1},
+        result_versions={JobType.TTS_SYNTHESIZE: 1},
+    )
+
+    assert [item.worker_id for item in service.qualified_workers(job=piper_job.job)] == ["worker_00000002"]
+    assert registry.snapshot("worker_00000001", NOW) is not None
+
+
+def test_alert_artifacts_are_qualified_by_engine_and_voice(tmp_path: Path) -> None:
+    _, _, jobs, _, service, _ = runtime(tmp_path)
+    admitted = jobs.admit(
+        job_type=JobType.ALERT_ARTIFACT_GENERATE,
+        payload={
+            "source_identity": "source_alert_0001",
+            "event_identity": "event_alert_0001",
+            "content_identity": "content_alert_0001",
+            "content_ref": "content_alert_0001",
+            "engine": "piper",
+            "voice": "en_US-lessac-medium",
+            "mode": "full",
+            "config_generation": 7,
+        },
+        dedupe_key="alert:source_alert_0001:event_alert_0001:content_alert_0001",
+        deadline_at=NOW + dt.timedelta(minutes=1),
+        config_generation=7,
+    )
+    piper_manifest = CapabilityManifest.create(
+        epoch=1,
+        records=(
+            capability_record().model_copy(
+                update={"parameters": {"format": "wav", "profiles": "piper", "voices": ("en_US-lessac-medium",)}}
+            ),
+            capability_record().model_copy(update={"name": "audio.alert_artifact.v1", "parameters": {}}),
+        ),
+    )
+    service.register(
+        worker_id="worker_00000002",
+        worker_instance_id="instance_00000002",
+        session_id="session_00000002",
+        manifest=piper_manifest,
+        authorized_capabilities=frozenset({"tts.synthesis.v1", "audio.alert_artifact.v1"}),
+        authorized_job_types=frozenset({JobType.ALERT_ARTIFACT_GENERATE}),
+        payload_versions={JobType.ALERT_ARTIFACT_GENERATE: 1},
+        result_versions={JobType.ALERT_ARTIFACT_GENERATE: 1},
+    )
+
+    assert [item.worker_id for item in service.qualified_workers(job=admitted.job)] == ["worker_00000002"]
+
+
+def test_legacy_tts_job_without_engine_or_voice_is_unleaseable(tmp_path: Path) -> None:
+    _, _, jobs, _, service, _ = runtime(tmp_path)
+    admitted = admit_tts(jobs, "legacy")
+    legacy_job = admitted.job.model_copy(
+        update={
+            "payload": {
+                "content_ref": "content_legacy",
+                "voice_profile_ref": "profile_legacy",
+                "output_format": "wav",
+                "config_generation": 7,
+            }
+        }
+    )
+
+    assert service.qualified_workers(job=legacy_job) == ()
 
 
 def test_durable_result_releases_active_capacity_exactly_once(tmp_path: Path) -> None:

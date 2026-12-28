@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import logging
 from types import SimpleNamespace
@@ -13,6 +12,7 @@ from .formatters import FormatterSubsystem
 from .station_feed_runtime import note_ern as _station_feed_note_ern
 
 log = logging.getLogger("seasonalweather")
+
 
 class ErnRelayRuntime:
     """Runtime consumer for ERN/GWES SAME relay events.
@@ -43,7 +43,11 @@ class ErnRelayRuntime:
                 )
 
                 try:
-                    if ev.event and ev.event in host.cfg.policy.toneout_product_types and ev.event not in {"RWT", "RMT"}:
+                    if (
+                        ev.event
+                        and ev.event in host.cfg.policy.toneout_product_types
+                        and ev.event not in {"RWT", "RMT"}
+                    ):
                         host.ern_last_tone_at = dt.datetime.now(tz=host._tz)
                 except Exception:
                     pass
@@ -58,9 +62,8 @@ class ErnRelayRuntime:
                 continue
 
             code = (ev.event or "").strip().upper()
-            national = (
-                is_national_scope_event_code(code)
-                and any(is_national_same_location(location) for location in (ev.locations or ()))
+            national = is_national_scope_event_code(code) and any(
+                is_national_same_location(location) for location in (ev.locations or ())
             )
             if not national and code not in {e.strip().upper() for e in host.cfg.ern.relay.events if e.strip()}:
                 continue
@@ -83,10 +86,6 @@ class ErnRelayRuntime:
                 continue
 
             now = dt.datetime.now(tz=host._tz)
-            if host._ern_relay_last_any_at and (now - host._ern_relay_last_any_at).total_seconds() < host.cfg.ern.relay.cooldown_seconds:
-                log.info("ERN relay: cooldown active; skipping event=%s sender=%s", code, ev.sender)
-                continue
-
             in_area_locs = host.target_resolver._filter_same_locations_to_service_area(
                 getattr(ev, "locations", None),
                 allow_national=True,
@@ -97,35 +96,37 @@ class ErnRelayRuntime:
                     "ERN relay: no in-area SAME locations after filtering; skipping event=%s sender=%s decoded=%s",
                     code,
                     ev.sender,
-                    ",".join(getattr(ev, "locations", [])[:12]) + ("..." if len(getattr(ev, "locations", [])) > 12 else ""),
+                    ",".join(getattr(ev, "locations", [])[:12])
+                    + ("..." if len(getattr(ev, "locations", [])) > 12 else ""),
                 )
                 continue
 
-            # Cross-source dedupe: reserve keys BEFORE rendering/airing
-
-            keys: list[str] = []
-
-            fkey3 = host._dedupe_func_full_key(code, in_area_locs)
-
-            if fkey3:
-
-                keys.append(fkey3)
-
-            # ERN-specific fallback (suppresses identical repeats even if functional key is absent)
-
-            sender_u2 = (ev.sender or "").strip().upper()
-
-            loc_sig = ",".join(sorted(set(in_area_locs)))[:1200]
-
-            keys.append(f"ERNRELAY:{code}:{host._sha1_12(sender_u2 + '|' + loc_sig)}")
-
-            ok, hit = await host._dedupe_reserve(keys)
-
-            if not ok:
-
-                log.info("ERN relay skipped (dedupe hit=%s) event=%s sender=%s same=%s", hit, code, ev.sender, loc_sig[:160])
-
+            dedupe_window = host.cfg.ipaws.ern_dedup_ttl_seconds
+            if host.alert_tracker.has_recent_authoritative_match(
+                code=code,
+                same_locs=in_area_locs,
+                now=now,
+                within_seconds=dedupe_window,
+            ):
+                log.info(
+                    "ERN relay skipped (recent authoritative match) event=%s same=%s window_s=%d",
+                    code,
+                    ",".join(in_area_locs),
+                    dedupe_window,
+                )
                 continue
+
+            # SAME has no global event ID. JJJHHMM + TTTT distinguish later alerts
+            # with the same code and area while retaining exact-repeat suppression.
+            loc_sig = ",".join(sorted(set(in_area_locs)))[:1200]
+            header_identity = "|".join(
+                (
+                    loc_sig,
+                    str(getattr(ev, "jjjhhmm", "") or "").strip(),
+                    str(getattr(ev, "tttt", "") or "").strip(),
+                )
+            )
+            keys = [f"ERNRELAY:{code}:{host._sha1_12(header_identity)}"]
 
             sf_ev = ev
             area_text = ""
@@ -133,11 +134,11 @@ class ErnRelayRuntime:
                 area_text = await host.target_resolver._sf_area_text_from_same_codes(in_area_locs)
                 if area_text:
                     try:
-                        setattr(sf_ev, "area", area_text)
+                        sf_ev.area = area_text
                     except Exception:
                         try:
                             sf_ev = SimpleNamespace(**getattr(ev, "__dict__", {}))
-                            setattr(sf_ev, "area", area_text)
+                            sf_ev.area = area_text
                         except Exception:
                             sf_ev = ev
             except Exception:
@@ -164,6 +165,7 @@ class ErnRelayRuntime:
                     "sw_sender": (ev.sender or "").strip(),
                 },
             )
+
             async def _render_ern_full():
                 return await host.audio_originator.render_alert_audio(
                     dummy,
@@ -171,14 +173,28 @@ class ErnRelayRuntime:
                     same_locations=in_area_locs,
                 )
 
-            out_wav = await host._render_and_push_interrupt_audio(
-                source="ern-full",
-                full=True,
-                render=_render_ern_full,
-                meta=meta,
-            )
+            ok, hit = await host._dedupe_reserve(keys, ttl_seconds=dedupe_window)
+            if not ok:
+                log.info(
+                    "ERN relay skipped (dedupe hit=%s) event=%s sender=%s same=%s",
+                    hit,
+                    code,
+                    ev.sender,
+                    loc_sig[:160],
+                )
+                continue
 
-            host._ern_relay_last_any_at = now
+            try:
+                out_wav = await host._render_and_push_interrupt_audio(
+                    source="ern-full",
+                    full=True,
+                    render=_render_ern_full,
+                    meta=meta,
+                )
+            except Exception:
+                await host._dedupe_release(keys)
+                raise
+
             host.last_product_desc = f"ERN {code}".strip()
 
             try:
@@ -186,12 +202,14 @@ class ErnRelayRuntime:
                 relay_id = "ERN:%s:%s" % (
                     code,
                     host._sha1_12(
-                        "|".join([
-                            (ev.sender or "").strip().upper(),
-                            ",".join(sorted(set(in_area_locs))),
-                            str(getattr(ev, "jjjhhmm", "") or ""),
-                            str(getattr(ev, "tttt", "") or ""),
-                        ])
+                        "|".join(
+                            [
+                                (ev.sender or "").strip().upper(),
+                                ",".join(sorted(set(in_area_locs))),
+                                str(getattr(ev, "jjjhhmm", "") or ""),
+                                str(getattr(ev, "tttt", "") or ""),
+                            ]
+                        )
                     ),
                 )
                 alert_entry = ActiveAlert(
@@ -204,7 +222,7 @@ class ErnRelayRuntime:
                     script_text=script,
                     audio_path=str(out_wav),
                     expires=host._alert_expires_from_ern(ev),
-                    issued=dt.datetime.now(dt.timezone.utc).isoformat(),
+                    issued=dt.datetime.now(dt.UTC).isoformat(),
                     same_locs=in_area_locs,
                     cycle_only=True,
                     watch_number=None,

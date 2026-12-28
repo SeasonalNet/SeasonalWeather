@@ -38,6 +38,7 @@ Usage (CLI):
     python -m seasonalweather.same.events TOR CFW CFA
     python -m seasonalweather.same.events          # prints full table
 """
+
 from __future__ import annotations
 
 import sys
@@ -70,104 +71,91 @@ Urgency = Literal["Immediate", "Expected", "Future", "Past"]
 # to signal they are voice-only / non-toneout events.
 # ---------------------------------------------------------------------------
 _TABLE: dict[str, tuple[str, Urgency]] = {
-
     # ---- National (required) ----
-    "EAN": ("Emergency Action Notification",    "Immediate"),
-    "EAT": ("Emergency Action Termination",     "Past"),
-    "NIC": ("National Information Center",      "Expected"),
-    "NPT": ("National Periodic Test",           "Past"),
-    "RMT": ("Required Monthly Test",            "Past"),
-    "RWT": ("Required Weekly Test",             "Past"),
-    "NEM": ("National Emergency Message",       "Immediate"),
-    "NAT": ("National Audible Test",            "Past"),
-    "NST": ("National Silent Test",             "Past"),
-
+    "EAN": ("Emergency Action Notification", "Immediate"),
+    "EAT": ("Emergency Action Termination", "Past"),
+    "NIC": ("National Information Center", "Expected"),
+    "NPT": ("National Periodic Test", "Past"),
+    "RMT": ("Required Monthly Test", "Past"),
+    "RWT": ("Required Weekly Test", "Past"),
+    "NEM": ("National Emergency Message", "Immediate"),
+    "NAT": ("National Audible Test", "Past"),
+    "NST": ("National Silent Test", "Past"),
     # ---- Tornado / Severe Thunderstorm ----
-    "TOR": ("Tornado Warning",                  "Immediate"),
-    "TOA": ("Tornado Watch",                    "Expected"),
-    "SVR": ("Severe Thunderstorm Warning",      "Immediate"),
-    "SVA": ("Severe Thunderstorm Watch",        "Expected"),
-    "SVS": ("Severe Weather Statement",         "Future"),
-    "SQW": ("Snow Squall Warning",              "Immediate"),
-    "EWW": ("Extreme Wind Warning",             "Immediate"),
-
+    "TOR": ("Tornado Warning", "Immediate"),
+    "TOA": ("Tornado Watch", "Expected"),
+    "SVR": ("Severe Thunderstorm Warning", "Immediate"),
+    "SVA": ("Severe Thunderstorm Watch", "Expected"),
+    "SVS": ("Severe Weather Statement", "Future"),
+    "SQW": ("Snow Squall Warning", "Immediate"),
+    "EWW": ("Extreme Wind Warning", "Immediate"),
     # ---- Flood ----
-    "FFW": ("Flash Flood Warning",              "Immediate"),
-    "FFA": ("Flash Flood Watch",                "Expected"),
-    "FFS": ("Flash Flood Statement",            "Future"),
-    "FLW": ("Flood Warning",                    "Expected"),
-    "FLA": ("Flood Watch",                      "Expected"),
-    "FLS": ("Flood Statement",                  "Future"),
-
+    "FFW": ("Flash Flood Warning", "Immediate"),
+    "FFA": ("Flash Flood Watch", "Expected"),
+    "FFS": ("Flash Flood Statement", "Future"),
+    "FLW": ("Flood Warning", "Expected"),
+    "FLA": ("Flood Watch", "Expected"),
+    "FLS": ("Flood Statement", "Future"),
     # ---- Coastal / Marine ----
-    "CFW": ("Coastal Flood Warning",            "Expected"),
-    "CFA": ("Coastal Flood Watch",              "Expected"),
-    "SMW": ("Special Marine Warning",           "Immediate"),
-    "MWS": ("Marine Weather Statement",         "Future"),
-
+    "CFW": ("Coastal Flood Warning", "Expected"),
+    "CFA": ("Coastal Flood Watch", "Expected"),
+    "SMW": ("Special Marine Warning", "Immediate"),
+    "MWS": ("Marine Weather Statement", "Future"),
     # ---- Winter ----
-    "WSW": ("Winter Storm Warning",             "Expected"),
-    "WSA": ("Winter Storm Watch",               "Expected"),
-    "BZW": ("Blizzard Warning",                 "Expected"),
-    "ISW": ("Ice Storm Warning",                "Expected"),
-    "FZW": ("Freeze Warning",                   "Expected"),
-    "FZA": ("Freeze Watch",                     "Expected"),
-    "FSW": ("Flash Freeze Warning",             "Expected"),
-    "WCW": ("Wind Chill Warning",               "Expected"),
-    "WCA": ("Wind Chill Watch",                 "Expected"),
-    "LEW": ("Lake Effect Snow Warning",         "Expected"),   # some WFOs use LEW
-    "LAW": ("Lake Effect Snow Watch",           "Expected"),
-
+    "WSW": ("Winter Storm Warning", "Expected"),
+    "WSA": ("Winter Storm Watch", "Expected"),
+    "BZW": ("Blizzard Warning", "Expected"),
+    "ISW": ("Ice Storm Warning", "Expected"),
+    "FZW": ("Freeze Warning", "Expected"),
+    "FZA": ("Freeze Watch", "Expected"),
+    "FSW": ("Flash Freeze Warning", "Expected"),
+    "WCW": ("Wind Chill Warning", "Expected"),
+    "WCA": ("Wind Chill Watch", "Expected"),
+    "LEW": ("Lake Effect Snow Warning", "Expected"),  # some WFOs use LEW
+    "LAW": ("Lake Effect Snow Watch", "Expected"),
     # ---- Wind ----
-    "HWW": ("High Wind Warning",                "Expected"),
-    "HWA": ("High Wind Watch",                  "Expected"),
-
+    "HWW": ("High Wind Warning", "Expected"),
+    "HWA": ("High Wind Watch", "Expected"),
     # ---- Tropical ----
-    "HUW": ("Hurricane Warning",                "Immediate"),
-    "HUA": ("Hurricane Watch",                  "Expected"),
-    "HLS": ("Hurricane Statement",              "Future"),
-    "TRW": ("Tropical Storm Warning",           "Expected"),
-    "TRA": ("Tropical Storm Watch",             "Expected"),
-    "SSW": ("Storm Surge Warning",              "Immediate"),
-    "SSA": ("Storm Surge Watch",                "Expected"),
-
+    "HUW": ("Hurricane Warning", "Immediate"),
+    "HUA": ("Hurricane Watch", "Expected"),
+    "HLS": ("Hurricane Statement", "Future"),
+    "TRW": ("Tropical Storm Warning", "Expected"),
+    "TRA": ("Tropical Storm Watch", "Expected"),
+    "SSW": ("Storm Surge Warning", "Immediate"),
+    "SSA": ("Storm Surge Watch", "Expected"),
     # ---- Tsunami ----
-    "TSW": ("Tsunami Warning",                  "Immediate"),
-    "TSA": ("Tsunami Watch",                    "Expected"),
-
+    "TSW": ("Tsunami Warning", "Immediate"),
+    "TSA": ("Tsunami Watch", "Expected"),
     # ---- Fire ----
-    "FRW": ("Fire Warning",                     "Immediate"),
-    "FEW": ("Fire Emergency Warning",           "Immediate"),
-
+    "FRW": ("Fire Warning", "Immediate"),
+    "FEW": ("Fire Emergency Warning", "Immediate"),
     # ---- Avalanche ----
-    "AVW": ("Avalanche Warning",                "Immediate"),
-    "AVA": ("Avalanche Watch",                  "Expected"),
-
+    "AVW": ("Avalanche Warning", "Immediate"),
+    "AVA": ("Avalanche Watch", "Expected"),
     # ---- Geological / Weather hazards ----
-    "EQW": ("Earthquake Warning",               "Immediate"),
-    "VOW": ("Volcano Warning",                  "Immediate"),
-    "DSW": ("Dust Storm Warning",               "Expected"),
-
+    "EQW": ("Earthquake Warning", "Immediate"),
+    "VOW": ("Volcano Warning", "Immediate"),
+    "DSW": ("Dust Storm Warning", "Expected"),
     # ---- Civil / Safety ----
-    "CDW": ("Civil Danger Warning",             "Immediate"),
-    "CEM": ("Civil Emergency Message",          "Immediate"),
-    "CAE": ("Child Abduction Emergency",        "Immediate"),
-    "EVI": ("Evacuation Immediate",             "Immediate"),
-    "HMW": ("Hazardous Materials Warning",      "Immediate"),
-    "NUW": ("Nuclear Power Plant Warning",      "Immediate"),
-    "RHW": ("Radiological Hazard Warning",      "Immediate"),
-    "SPW": ("Shelter in Place Warning",         "Immediate"),
-    "LEW": ("Law Enforcement Warning",          "Immediate"),   # overrides snow LEW above
-    "TOE": ("911 Telephone Outage Emergency",   "Immediate"),
-    "BLU": ("Blue Alert",                       "Immediate"),
-    "LAE": ("Local Area Emergency",             "Expected"),
-    "MEP": ("Missing and Endangered Persons",   "Immediate"),
-
+    "CDW": ("Civil Danger Warning", "Immediate"),
+    "CEM": ("Civil Emergency Message", "Immediate"),
+    "CAE": ("Child Abduction Emergency", "Immediate"),
+    "EVI": ("Evacuation Immediate", "Immediate"),
+    "HMW": ("Hazardous Materials Warning", "Immediate"),
+    "NUW": ("Nuclear Power Plant Warning", "Immediate"),
+    "RHW": ("Radiological Hazard Warning", "Immediate"),
+    "SPW": ("Shelter in Place Warning", "Immediate"),
+    "LEW": ("Law Enforcement Warning", "Immediate"),  # overrides snow LEW above
+    "TOE": ("911 Telephone Outage Emergency", "Immediate"),
+    "BLU": ("Blue Alert", "Immediate"),
+    "LAE": ("Local Area Emergency", "Expected"),
+    "MEP": ("Missing and Endangered Persons", "Immediate"),
     # ---- Administrative / Other ----
-    "ADR": ("Administrative Message",           "Future"),
-    "NMN": ("Network Message Notification",     "Future"),
-    "DMO": ("Practice/Demo Warning",            "Past"),
-    "SPS": ("Special Weather Statement",        "Future"),
+    "ADR": ("Administrative Message", "Future"),
+    "NMN": ("Network Message Notification", "Future"),
+    "DMO": ("Practice/Demo Warning", "Past"),
+    "SPS": ("Special Weather Statement", "Future"),
 }
 
 # Ensure LEW resolves to the civil meaning (it was assigned twice above).
@@ -201,6 +189,7 @@ def org_broadcast_prefix(org: str) -> str:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 def label_for(code: str, *, default: str | None = None) -> str | None:
     """
@@ -284,6 +273,7 @@ def resolve(code: str, *, custom: dict[str, str] | None = None) -> str:
 # ---------------------------------------------------------------------------
 # CLI entry point
 # ---------------------------------------------------------------------------
+
 
 def _cli() -> None:
     """

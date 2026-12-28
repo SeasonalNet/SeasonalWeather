@@ -253,6 +253,8 @@ class WorkerSynthesisClient:
                 purpose=purpose,
                 content_ref=content_ref,
                 profile_ref=profile_ref,
+                engine=configuration.engine,
+                voice=configuration.voice,
                 generation=generation,
                 source_identity=source_identity,
                 event_identity=event_identity,
@@ -343,6 +345,8 @@ class WorkerSynthesisClient:
         purpose: str,
         content_ref: str,
         profile_ref: str,
+        engine: str,
+        voice: str,
         generation: int,
         source_identity: str | None,
         event_identity: str | None,
@@ -354,6 +358,8 @@ class WorkerSynthesisClient:
                 "event_identity": event_identity or f"event_{content_ref}",
                 "content_identity": content_identity or content_ref,
                 "content_ref": content_ref,
+                "engine": engine,
+                "voice": voice,
                 "mode": "full",
                 "config_generation": generation,
             }
@@ -362,6 +368,8 @@ class WorkerSynthesisClient:
         payload = {
             "content_ref": content_ref,
             "voice_profile_ref": profile_ref,
+            "engine": engine,
+            "voice": voice,
             "output_format": "wav",
             "config_generation": generation,
         }

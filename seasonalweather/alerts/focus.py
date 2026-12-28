@@ -5,6 +5,7 @@ The active-alert registry answers "what should remain in cycle rotation".
 This module answers the narrower question "what active alert is important
 and short-fused enough to keep the conductor in alert-focus mode".
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -15,10 +16,37 @@ DEFAULT_EXCLUDED_SOURCES: tuple[str, ...] = ("PNS_CYCLE",)
 DEFAULT_TEST_EVENT_CODES: tuple[str, ...] = ("DMO", "NAT", "NPT", "NST", "RMT", "RWT")
 DEFAULT_HOLD_VTEC_SIGNIFICANCE: tuple[str, ...] = ("W", "A")
 DEFAULT_HOLD_EVENT_CODES: tuple[str, ...] = (
-    "TOA", "TOR", "SVA", "SVR", "SMW", "FFA", "FFW", "FLW",
-    "TRA", "TRW", "HUA", "HUW", "WSW", "BZW", "SQW", "HWW",
-    "CFW", "CDW", "CEM", "EAN", "EWW", "EQW", "EVI", "FRW",
-    "HMW", "LAE", "LEW", "NUW", "RHW", "SPW", "TOE",
+    "TOA",
+    "TOR",
+    "SVA",
+    "SVR",
+    "SMW",
+    "FFA",
+    "FFW",
+    "FLW",
+    "TRA",
+    "TRW",
+    "HUA",
+    "HUW",
+    "WSW",
+    "BZW",
+    "SQW",
+    "HWW",
+    "CFW",
+    "CDW",
+    "CEM",
+    "EAN",
+    "EWW",
+    "EQW",
+    "EVI",
+    "FRW",
+    "HMW",
+    "LAE",
+    "LEW",
+    "NUW",
+    "RHW",
+    "SPW",
+    "TOE",
 )
 
 # VTEC/SAME marine hazards that may be long-lived and should not pin the

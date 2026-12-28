@@ -403,9 +403,7 @@ class CandidateStore:
         return True
 
     @staticmethod
-    def _candidate_is_protected(
-        directory: Path, reference: str, protected_references: frozenset[str]
-    ) -> bool:
+    def _candidate_is_protected(directory: Path, reference: str, protected_references: frozenset[str]) -> bool:
         return reference in protected_references or directory.is_symlink() or not directory.is_dir()
 
     def _candidate_exists(self, reference: str) -> bool:

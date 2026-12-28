@@ -56,6 +56,8 @@ class SegmentBuildPayloadV1(JobSchema):
 class TtsSynthesisPayloadV1(JobSchema):
     content_ref: str
     voice_profile_ref: str
+    engine: str = Field(min_length=1, max_length=64)
+    voice: str = Field(min_length=1, max_length=128)
     output_format: AudioFormat = AudioFormat.WAV
     config_generation: int = Field(ge=0)
 
@@ -122,6 +124,8 @@ class AlertArtifactPayloadV1(JobSchema):
     event_identity: str
     content_identity: str
     content_ref: str
+    engine: str = Field(min_length=1, max_length=64)
+    voice: str = Field(min_length=1, max_length=128)
     mode: AlertMode
     config_generation: int = Field(ge=0)
 

@@ -7,18 +7,20 @@ from typing import Any
 # 0SS000 values in these ranges as state-wide wildcard matches.  They can still
 # match when explicitly present in the configured allow list.  Values that also
 # collide with official territory FIPS values are intentionally omitted here.
-MARINE_SAME_SS: frozenset[str] = frozenset({
-    "70",  # Lake Superior
-    "71",  # Gulf of Mexico
-    "73",  # Atlantic coastal north of ~31N
-    "75",  # Pacific coastal California
-    "76",  # Pacific coastal Oregon/Washington
-    "77",  # Alaska coastal
-    "79",  # Pacific Islands
-    "81",  # Lake Ontario
-    "82",  # Lake Huron
-    "83",  # Lake Erie
-})
+MARINE_SAME_SS: frozenset[str] = frozenset(
+    {
+        "70",  # Lake Superior
+        "71",  # Gulf of Mexico
+        "73",  # Atlantic coastal north of ~31N
+        "75",  # Pacific coastal California
+        "76",  # Pacific coastal Oregon/Washington
+        "77",  # Alaska coastal
+        "79",  # Pacific Islands
+        "81",  # Lake Ontario
+        "82",  # Lake Huron
+        "83",  # Lake Erie
+    }
+)
 
 
 # 000000 is the national/all-US SAME location.  SeasonalWeather must not treat

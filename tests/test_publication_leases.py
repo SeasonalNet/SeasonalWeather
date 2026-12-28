@@ -112,18 +112,27 @@ def test_publication_cancellation_is_terminal_and_returns_request_ids(tmp_path: 
         now="2026-11-17T12:02:00+00:00",
         grace_cutoff="2026-11-17T11:00:00+00:00",
     ) == {str(tmp_path / "pub-1.wav")}
-    assert repo.reconcile_inventory(
-        {"epoch": "epoch-1", "all": {17}, "on_air": set(), "statuses": {17: "ready"}},
-        "2026-11-17T12:02:00+00:00",
-    ) == 0
-    assert repo.reconcile_inventory(
-        {"epoch": "epoch-1", "all": set(), "on_air": set(), "statuses": {}},
-        "2026-11-17T12:03:00+00:00",
-    ) == 1
-    assert repo.protected_paths(
-        now="2026-11-17T13:00:00+00:00",
-        grace_cutoff="2026-11-17T12:04:00+00:00",
-    ) == set()
+    assert (
+        repo.reconcile_inventory(
+            {"epoch": "epoch-1", "all": {17}, "on_air": set(), "statuses": {17: "ready"}},
+            "2026-11-17T12:02:00+00:00",
+        )
+        == 0
+    )
+    assert (
+        repo.reconcile_inventory(
+            {"epoch": "epoch-1", "all": set(), "on_air": set(), "statuses": {}},
+            "2026-11-17T12:03:00+00:00",
+        )
+        == 1
+    )
+    assert (
+        repo.protected_paths(
+            now="2026-11-17T13:00:00+00:00",
+            grace_cutoff="2026-11-17T12:04:00+00:00",
+        )
+        == set()
+    )
     assert repo.reconcile_output("pub-1", "2026-11-17T12:02:00+00:00") == []
     with db.connect() as conn:
         assert (

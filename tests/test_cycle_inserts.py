@@ -48,52 +48,70 @@ def test_cycle_insert_repository_due_repeat_and_focus_defer(tmp_path) -> None:
     repo.upsert_insert(_record(tmp_path))
 
     now_iso = _iso(dt.datetime.now(dt.timezone.utc))
-    assert [item["insert_id"] for item in repo.list_due(
-        placement="after_time",
-        rotation_count=1,
-        now_iso=now_iso,
-        active_alert_focus=False,
-    )] == ["ins_test"]
-    assert repo.list_due(
-        placement="after_time",
-        rotation_count=1,
-        now_iso=now_iso,
-        active_alert_focus=True,
-    ) == []
+    assert [
+        item["insert_id"]
+        for item in repo.list_due(
+            placement="after_time",
+            rotation_count=1,
+            now_iso=now_iso,
+            active_alert_focus=False,
+        )
+    ] == ["ins_test"]
+    assert (
+        repo.list_due(
+            placement="after_time",
+            rotation_count=1,
+            now_iso=now_iso,
+            active_alert_focus=True,
+        )
+        == []
+    )
 
     aired = repo.mark_aired(insert_id="ins_test", aired_at=now_iso, rotation_count=1)
     assert aired is not None
     assert aired["airing_count"] == 1
-    assert repo.list_due(
-        placement="after_time",
-        rotation_count=2,
-        now_iso=now_iso,
-        active_alert_focus=False,
-    ) == []
-    assert [item["insert_id"] for item in repo.list_due(
-        placement="after_time",
-        rotation_count=3,
-        now_iso=now_iso,
-        active_alert_focus=False,
-    )] == ["ins_test"]
+    assert (
+        repo.list_due(
+            placement="after_time",
+            rotation_count=2,
+            now_iso=now_iso,
+            active_alert_focus=False,
+        )
+        == []
+    )
+    assert [
+        item["insert_id"]
+        for item in repo.list_due(
+            placement="after_time",
+            rotation_count=3,
+            now_iso=now_iso,
+            active_alert_focus=False,
+        )
+    ] == ["ins_test"]
 
 
 def test_cycle_insert_repository_marks_complete_at_max_airings(tmp_path) -> None:
     db = SeasonalDatabase(path=str(tmp_path / "state.sqlite3"))
     repo = CycleInsertRepository(db)
-    repo.upsert_insert(_record(tmp_path, insert_id="ins_once", defer=False) | {
-        "repeat_mode": "once",
-        "repeat_every_rotations": 1,
-        "max_airings": 1,
-    })
+    repo.upsert_insert(
+        _record(tmp_path, insert_id="ins_once", defer=False)
+        | {
+            "repeat_mode": "once",
+            "repeat_every_rotations": 1,
+            "max_airings": 1,
+        }
+    )
 
     now_iso = _iso(dt.datetime.now(dt.timezone.utc))
     marked = repo.mark_aired(insert_id="ins_once", aired_at=now_iso, rotation_count=10)
     assert marked is not None
     assert marked["status"] == "completed"
-    assert repo.list_due(
-        placement="after_time",
-        rotation_count=11,
-        now_iso=now_iso,
-        active_alert_focus=False,
-    ) == []
+    assert (
+        repo.list_due(
+            placement="after_time",
+            rotation_count=11,
+            now_iso=now_iso,
+            active_alert_focus=False,
+        )
+        == []
+    )

@@ -4,6 +4,7 @@ The PNS classifier lives in :mod:`seasonalweather.broadcast.pns`; this module
 owns the operational pieces that used to sit in main.py: dedupe reservation,
 AlertTracker insertion, and the small API backfill recovery loop.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -164,7 +165,9 @@ class PnsRuntime:
 
                 parsed = parse_product_text(prod.product_text)
                 wfo = (getattr(parsed, "wfo", None) or f"K{office}").strip().upper() if parsed else f"K{office}"
-                awips_id = (getattr(parsed, "awips_id", None) or f"PNS{office}").strip().upper() if parsed else f"PNS{office}"
+                awips_id = (
+                    (getattr(parsed, "awips_id", None) or f"PNS{office}").strip().upper() if parsed else f"PNS{office}"
+                )
 
                 decision = self.evaluate(
                     prod.product_text,

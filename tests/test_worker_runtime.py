@@ -114,6 +114,17 @@ def test_profile_manifest_fails_closed_when_dependencies_are_unavailable() -> No
     assert tts.operational_state.value == "unavailable"
 
 
+def test_tts_capability_advertises_only_explicit_voice() -> None:
+    configured = capability_manifest(WorkerProfile.PIPER, tts_voice="en_US-lessac-medium")
+    unconfigured = capability_manifest(WorkerProfile.PIPER)
+    configured_tts = next(record for record in configured.records if record.name == "tts.synthesis.v1")
+    unconfigured_tts = next(record for record in unconfigured.records if record.name == "tts.synthesis.v1")
+
+    assert configured_tts.parameters["profiles"] == "piper"
+    assert configured_tts.parameters["voices"] == ("en_US-lessac-medium",)
+    assert "voices" not in unconfigured_tts.parameters
+
+
 def test_piper_dependency_probe_requires_a_paired_model(monkeypatch, tmp_path: Path) -> None:
     from seasonalweather.worker import profiles
 

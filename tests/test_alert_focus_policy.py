@@ -73,11 +73,15 @@ def test_focus_hold_allows_warning_watch_and_special_marine_warning() -> None:
         policy,
     )
     assert alert_holds_focus(
-        _alert("sva", "NWWS", "Severe Thunderstorm Watch", "SVA", vtec=["/O.NEW.KLWX.SV.A.0123.260606T0000Z-260606T0600Z/"]),
+        _alert(
+            "sva", "NWWS", "Severe Thunderstorm Watch", "SVA", vtec=["/O.NEW.KLWX.SV.A.0123.260606T0000Z-260606T0600Z/"]
+        ),
         policy,
     )
     assert alert_holds_focus(
-        _alert("smw", "CAP", "Special Marine Warning", "SMW", vtec=["/O.NEW.KLWX.MA.W.0002.260606T0000Z-260606T0030Z/"]),
+        _alert(
+            "smw", "CAP", "Special Marine Warning", "SMW", vtec=["/O.NEW.KLWX.MA.W.0002.260606T0000Z-260606T0030Z/"]
+        ),
         policy,
     )
 
@@ -90,7 +94,9 @@ def test_focus_hold_excludes_advisory_statement_and_long_lived_marine() -> None:
         policy,
     )
     assert not alert_holds_focus(
-        _alert("sps", "NWWS", "Special Weather Statement", "SPS", vtec=["/O.NEW.KLWX.SP.S.0001.260606T0000Z-260606T0300Z/"]),
+        _alert(
+            "sps", "NWWS", "Special Weather Statement", "SPS", vtec=["/O.NEW.KLWX.SP.S.0001.260606T0000Z-260606T0300Z/"]
+        ),
         policy,
     )
     assert not alert_holds_focus(

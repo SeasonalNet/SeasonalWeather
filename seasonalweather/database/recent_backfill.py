@@ -45,10 +45,45 @@ async def recover_recent(archive: PostgresArchiveRepository, resources: Sequence
     for resource in resources[:32]:
         for attempt in range(2):
             await asyncio.sleep(0.5 * (attempt + 1))
+            phase = "fetch"
             try:
                 payload = await resource.fetch()
+                phase = "archive"
                 await asyncio.to_thread(archive_snapshot, archive, resource, payload)
                 break
             except Exception as exc:
                 if attempt:
-                    log.warning("Recent archive recovery failed (%s)", type(exc).__name__)
+                    detail = _safe_error_detail(exc)
+                    log.warning(
+                        "Recent archive recovery failed",
+                        extra={
+                            "resource_key": _bounded_log_value(resource.key, 128),
+                            "archive_table": resource.table.value,
+                            "attempt": attempt + 1,
+                            "phase": phase,
+                            "error_category": "upstream" if phase == "fetch" else "archive",
+                            "error_detail": _bounded_log_value(detail, 128),
+                        },
+                    )
+
+
+def _safe_error_detail(exc: Exception) -> str:
+    names: list[str] = []
+    status: int | None = None
+    current: BaseException | None = exc
+    for _ in range(3):
+        if current is None:
+            break
+        names.append(type(current).__name__)
+        response = getattr(current, "response", None)
+        observed_status = getattr(response, "status_code", None)
+        if isinstance(observed_status, int):
+            status = observed_status
+        current = current.__cause__
+    detail = ">".join(names)
+    return f"{detail}:http_status={status}" if status is not None else detail
+
+
+def _bounded_log_value(value: str, limit: int) -> str:
+    """Keep structured diagnostics bounded and free of control characters."""
+    return "".join(character for character in value if character.isprintable())[:limit]

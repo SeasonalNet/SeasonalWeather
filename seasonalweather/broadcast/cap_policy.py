@@ -174,11 +174,7 @@ def vtec_matches_configured_toneout_code(cfg: Any, vtec: list[str]) -> bool:
     """True when VTEC maps to a configured toneout event code."""
     if not vtec:
         return False
-    allowed_codes = {
-        str(x).strip().upper()
-        for x in getattr(cfg.policy, "toneout_product_types", [])
-        if str(x).strip()
-    }
+    allowed_codes = {str(x).strip().upper() for x in getattr(cfg.policy, "toneout_product_types", []) if str(x).strip()}
     if not allowed_codes:
         return False
     return bool(set(_vtec_same_codes_for_vtec(vtec)) & allowed_codes)

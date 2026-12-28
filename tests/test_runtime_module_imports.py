@@ -21,6 +21,7 @@ def test_source_runtime_modules_importable() -> None:
     assert ManualOriginationRuntime is not None
     assert SeasonalWeatherServiceRuntime is not None
 
+
 def test_nwws_runtime_does_not_reference_removed_orchestrator_shims() -> None:
     import inspect
 
@@ -31,6 +32,7 @@ def test_nwws_runtime_does_not_reference_removed_orchestrator_shims() -> None:
     assert "self._nwws_same_targets_from_texts" not in source
     assert "self._nwws_wcn_watch_same_targets_from_area_desc" not in source
     assert "self._sf_area_text_from_same_codes" not in source
+
 
 def test_runtime_modules_do_not_call_removed_same_targeting_orchestrator_shims() -> None:
     import inspect

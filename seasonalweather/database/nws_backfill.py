@@ -26,14 +26,7 @@ async def recover_nws(archive: PostgresArchiveRepository, api: NWSApi, cfg: AppC
         if areas
         else []
     )
-    resources.extend(
-        RecoveryResource(
-            f"zone:{zone}",
-            ArchiveTable.FORECAST_SNAPSHOTS,
-            partial(api.recovery_json, f"zones/{quote(kind, safe='')}/{quote(zone, safe='')}"),
-        )
-        for kind, zone in dict.fromkeys(cfg.cycle.fc.forecast_zones[:8])
-    )
+    resources.extend(_forecast_resources(api, cfg.cycle.fc.forecast_zones))
     resources.extend(
         RecoveryResource(
             f"observation:{station}",
@@ -52,6 +45,27 @@ async def recover_nws(archive: PostgresArchiveRepository, api: NWSApi, cfg: AppC
     await recover_recent(
         archive, [RecoveryResource(index.key, index.table, partial(_recover_products, archive, api, index))]
     )
+
+
+def _forecast_resources(api: NWSApi, forecast_zones: list[tuple[str, str]]) -> list[RecoveryResource]:
+    resources: list[RecoveryResource] = []
+    seen: set[str] = set()
+    for zone_id, _label in forecast_zones:
+        identity = zone_id.strip().upper()
+        if not identity or identity in seen:
+            continue
+        seen.add(identity)
+        encoded_zone = quote(identity, safe="")
+        resources.append(
+            RecoveryResource(
+                f"zone:{identity}",
+                ArchiveTable.FORECAST_SNAPSHOTS,
+                partial(api.recovery_json, f"zones/forecast/{encoded_zone}/forecast"),
+            )
+        )
+        if len(resources) == 8:
+            break
+    return resources
 
 
 async def _recover_products(

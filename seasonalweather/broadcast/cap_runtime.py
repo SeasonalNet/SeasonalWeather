@@ -3,13 +3,15 @@ from __future__ import annotations
 import datetime as dt
 import logging
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 from ..alerts.active import ActiveAlert, _vtec_track_id
-from ..alerts.vtec import VTEC_PARSE_RE as _VTEC_PARSE_RE, toneout_policy as _vtec_toneout_policy
+from ..alerts.vtec import VTEC_PARSE_RE as _VTEC_PARSE_RE
+from ..alerts.vtec import toneout_policy as _vtec_toneout_policy
 from .cap_policy import (
     alert_expires_from_cap,
-    best_expiry_from_vtec,
     alert_tracker_id_for_cap,
+    best_expiry_from_vtec,
     cap_event_to_same_code,
     cap_should_full,
     cap_should_update,
@@ -19,9 +21,16 @@ from .cap_policy import (
 from .formatters import FormatterSubsystem
 from .station_feed_runtime import (
     cap_reference_ids as _sf_cap_reference_ids,
+)
+from .station_feed_runtime import (
     note_cap as _station_feed_note_cap,
+)
+from .station_feed_runtime import (
     remove_ids as _sf_remove_ids,
 )
+
+if TYPE_CHECKING:
+    from ..alerts.cap_nws import CapAlertEvent
 
 log = logging.getLogger("seasonalweather")
 
@@ -71,9 +80,15 @@ class CapRuntime:
                         reason=f"cap-cancel:{getattr(ev, 'alert_id', '')}",
                     )
                 except Exception:
-                    log.exception("AlertTracker: failed handling CAP cancel without VTEC id=%s", getattr(ev, "alert_id", None))
+                    log.exception(
+                        "AlertTracker: failed handling CAP cancel without VTEC id=%s", getattr(ev, "alert_id", None)
+                    )
                 _sf_remove_ids(cap_ref_ids + [getattr(ev, "alert_id", None)])
-                log.info("CAP cancel: evicted state without airing id=%s refs=%s", getattr(ev, "alert_id", None), ",".join(cap_ref_ids[:4]))
+                log.info(
+                    "CAP cancel: evicted state without airing id=%s refs=%s",
+                    getattr(ev, "alert_id", None),
+                    ",".join(cap_ref_ids[:4]),
+                )
                 _discord_audit(
                     o.discord,
                     "station_feed_update",
@@ -136,26 +151,9 @@ class CapRuntime:
             if cap_should_voice(o.cfg, ev):
                 await self.air_voice(ev)
 
-    async def air_full(self, ev: "CapAlertEvent") -> None:  # type: ignore[name-defined]
+    async def air_full(self, ev: CapAlertEvent) -> None:
         o = self.orchestrator
         now = dt.datetime.now(tz=o._tz)
-
-        key = (str(ev.alert_id or "").strip(), str(ev.sent or "").strip())
-        last = o._cap_full_last_by_key.get(key)
-        if last and (now - last).total_seconds() < o.cfg.cap.full.cooldown_seconds:
-            log.info("CAP full: cooldown active; skipping id=%s sent=%s event=%s", ev.alert_id, ev.sent, ev.event)
-            _discord_audit(
-                o.discord,
-                "dedupe_event",
-                source="CAP",
-                result="cooldown",
-                key=f"CAPFULL:{key[0]}:{key[1]}",
-                event=(ev.event or "").strip(),
-                code=cap_event_to_same_code((ev.event or "").strip()),
-                mode="full",
-                ttl_s=max(0.0, o.cfg.cap.full.cooldown_seconds - (now - last).total_seconds()),
-            )
-            return
 
         vtec = cap_vtec_list(ev)
         tracks = o._vtec_tracks(vtec)
@@ -230,7 +228,9 @@ class CapRuntime:
                 keys.append(fkey)
 
         fips_part = ",".join(sorted(set(str(x).strip() for x in (same_locs or []) if str(x).strip())))[:800]
-        keys.append(f"CAPFULL:{(ev.event or '').strip()}:{(ev.sent or '').strip()}:{o._sha1_12((ev.alert_id or '') + '|' + fips_part)}")
+        keys.append(
+            f"CAPFULL:{(ev.event or '').strip()}:{(ev.sent or '').strip()}:{o._sha1_12((ev.alert_id or '') + '|' + fips_part)}"
+        )
 
         ok, hit = await o._dedupe_reserve(keys)
         if not ok:
@@ -260,6 +260,7 @@ class CapRuntime:
                     "sw_alert_id": str(ev.alert_id or "").strip(),
                 },
             )
+
             async def _render_cap_full():
                 return await o.audio_originator.render_alert_audio(
                     dummy,
@@ -274,7 +275,6 @@ class CapRuntime:
                 meta=meta,
             )
 
-            o._cap_full_last_by_key[key] = now
             o.last_product_desc = f"CAP {ev.event}".strip()
 
             try:
@@ -289,7 +289,15 @@ class CapRuntime:
 
             o._schedule_cycle_refill("post-cap-full")
 
-            log.info("CAP ACTION: aired FULL event=%s code=%s id=%s sent=%s vtec=%s audio=%s", ev.event, same_code, ev.alert_id, ev.sent, ",".join(vtec[:2]) if vtec else "", out_wav)
+            log.info(
+                "CAP ACTION: aired FULL event=%s code=%s id=%s sent=%s vtec=%s audio=%s",
+                ev.event,
+                same_code,
+                ev.alert_id,
+                ev.sent,
+                ",".join(vtec[:2]) if vtec else "",
+                out_wav,
+            )
             _discord_audit(
                 o.discord,
                 "alert_decision",
@@ -315,11 +323,16 @@ class CapRuntime:
                 mode="full",
                 area=getattr(ev, "area_desc", "") or "",
                 vtec=vtec[:2],
-                expires=self.formatters.cap_local_expiry(
-                    str(getattr(ev, "expires", "") or "")
-                ),
+                expires=self.formatters.cap_local_expiry(str(getattr(ev, "expires", "") or "")),
             )
-            await _station_feed_note_cap(ev, mode="FULL", same_locations=(same_locs if same_locs else same_locs_raw), out_wav=str(out_wav), same_code=same_code, vtec=vtec)
+            await _station_feed_note_cap(
+                ev,
+                mode="FULL",
+                same_locations=(same_locs if same_locs else same_locs_raw),
+                out_wav=str(out_wav),
+                same_code=same_code,
+                vtec=vtec,
+            )
             _discord_audit(
                 o.discord,
                 "station_feed_update",
@@ -356,7 +369,7 @@ class CapRuntime:
                     script_text=script,
                     audio_path=str(out_wav),
                     expires=expires_iso,
-                    issued=str(ev.sent or dt.datetime.now(dt.timezone.utc).isoformat()),
+                    issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
                     same_locs=same_locs,
                     cycle_only=False,
                     watch_number=_watch_num,
@@ -368,33 +381,17 @@ class CapRuntime:
                     same_locs=same_locs,
                     reason=f"cap-full:{tracker_id}",
                 )
-                log.info("AlertTracker: registered CAP FULL id=%s event=%s expires=%s", tracker_id, ev.event, expires_iso)
+                log.info(
+                    "AlertTracker: registered CAP FULL id=%s event=%s expires=%s", tracker_id, ev.event, expires_iso
+                )
             except Exception:
                 log.exception("AlertTracker: failed to register CAP FULL event=%s", ev.event)
         except Exception:
             await o._dedupe_release(keys)
             raise
 
-    async def air_voice(self, ev: "CapAlertEvent") -> None:  # type: ignore[name-defined]
+    async def air_voice(self, ev: CapAlertEvent) -> None:
         o = self.orchestrator
-        now = dt.datetime.now(tz=o._tz)
-
-        key = (str(ev.alert_id or "").strip(), str(ev.sent or "").strip())
-        last = o._cap_voice_last_by_key.get(key)
-        if last and (now - last).total_seconds() < o.cfg.cap.voice.cooldown_seconds:
-            log.info("CAP voice: cooldown active; skipping id=%s sent=%s event=%s", ev.alert_id, ev.sent, ev.event)
-            _discord_audit(
-                o.discord,
-                "dedupe_event",
-                source="CAP",
-                result="cooldown",
-                key=f"CAPVOICE:{key[0]}:{key[1]}",
-                event=(ev.event or "").strip(),
-                code=cap_event_to_same_code((ev.event or "").strip()),
-                mode="voice",
-                ttl_s=max(0.0, o.cfg.cap.voice.cooldown_seconds - (now - last).total_seconds()),
-            )
-            return
 
         script = self.formatters.cap_voice(ev)
         if not script.strip():
@@ -412,7 +409,9 @@ class CapRuntime:
             keys.append(f"TRACKVOICE:{track_id}")
 
         fips_part = ",".join(sorted(set(str(x).strip() for x in (ev.same_fips or []) if str(x).strip())))[:800]
-        keys.append(f"CAPVOICE:{(ev.event or '').strip()}:{(ev.sent or '').strip()}:{o._sha1_12((ev.alert_id or '') + '|' + fips_part)}")
+        keys.append(
+            f"CAPVOICE:{(ev.event or '').strip()}:{(ev.sent or '').strip()}:{o._sha1_12((ev.alert_id or '') + '|' + fips_part)}"
+        )
 
         ok, hit = await o._dedupe_reserve(keys)
         if not ok:
@@ -450,6 +449,7 @@ class CapRuntime:
                     "sw_alert_id": str(ev.alert_id or "").strip(),
                 },
             )
+
             async def _render_cap_voice():
                 return await o.audio_originator.render_voice_only_audio(script, prefix="capvoice")
 
@@ -460,12 +460,13 @@ class CapRuntime:
                 meta=meta,
             )
 
-            o._cap_voice_last_by_key[key] = now
             o.last_product_desc = f"CAP {ev.event}".strip()
 
             o._schedule_cycle_refill("post-cap-voice")
 
-            log.info("CAP ACTION: aired voice-only event=%s id=%s sent=%s audio=%s", ev.event, ev.alert_id, ev.sent, out_wav)
+            log.info(
+                "CAP ACTION: aired voice-only event=%s id=%s sent=%s audio=%s", ev.event, ev.alert_id, ev.sent, out_wav
+            )
             _discord_audit(
                 o.discord,
                 "alert_decision",
@@ -504,7 +505,7 @@ class CapRuntime:
                     script_text=script,
                     audio_path=str(out_wav),
                     expires=expires_iso_v,
-                    issued=str(ev.sent or dt.datetime.now(dt.timezone.utc).isoformat()),
+                    issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
                     same_locs=same_locs,
                     cycle_only=True,
                 )
@@ -539,8 +540,7 @@ class CapRuntime:
             await o._dedupe_release(keys)
             raise
 
-
-    async def air_update(self, ev: "CapAlertEvent") -> None:  # type: ignore[name-defined]
+    async def air_update(self, ev: CapAlertEvent) -> None:
         o = self.orchestrator
         """
         Voice-only narration for VTEC CON/EXT/CAN/EXP on already-aired events.
@@ -635,6 +635,7 @@ class CapRuntime:
                     "sw_alert_id": str(ev.alert_id or "").strip(),
                 },
             )
+
             async def _render_cap_update():
                 return await o.audio_originator.render_voice_only_audio(script, prefix="capupdate")
 
@@ -673,7 +674,9 @@ class CapRuntime:
                     log.info("AlertTracker: removed id=%s event=%s action=%s", tracker_id, ev_event, vtec_actions)
                 else:
                     # CON/EXT/EXA: update the stored script to latest narration
-                    existing = o.alert_tracker.find_by_vtec_track(tracker_id.replace("CAP:", "")) or o.alert_tracker._alerts.get(tracker_id)
+                    existing = o.alert_tracker.find_by_vtec_track(
+                        tracker_id.replace("CAP:", "")
+                    ) or o.alert_tracker._alerts.get(tracker_id)
                     if existing:
                         o.alert_tracker.update_script(existing.id, script)
                         o.alert_tracker.mark_aired(existing.id)
@@ -681,8 +684,14 @@ class CapRuntime:
             except Exception:
                 log.exception("AlertTracker: failed to update/remove on CAP update event=%s", ev_event)
 
-            log.info("CAP ACTION: aired UPDATE event=%s code=%s id=%s vtec_actions=%s audio=%s",
-                     ev_event, same_code, ev.alert_id, vtec_actions, out_wav)
+            log.info(
+                "CAP ACTION: aired UPDATE event=%s code=%s id=%s vtec_actions=%s audio=%s",
+                ev_event,
+                same_code,
+                ev.alert_id,
+                vtec_actions,
+                out_wav,
+            )
             _discord_audit(
                 o.discord,
                 "alert_decision",
@@ -715,8 +724,14 @@ class CapRuntime:
                     area=getattr(ev, "area_desc", "") or "",
                     vtec=vtec[:2],
                 )
-            await _station_feed_note_cap(ev, mode="VOICE", same_locations=(same_locs if same_locs else same_locs_raw),
-                                   out_wav=str(out_wav), same_code=same_code, vtec=vtec)
+            await _station_feed_note_cap(
+                ev,
+                mode="VOICE",
+                same_locations=(same_locs if same_locs else same_locs_raw),
+                out_wav=str(out_wav),
+                same_code=same_code,
+                vtec=vtec,
+            )
             _discord_audit(
                 o.discord,
                 "station_feed_update",

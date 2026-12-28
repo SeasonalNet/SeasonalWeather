@@ -99,6 +99,7 @@ class AlertStateRepository:
                     "first_aired": row["first_aired_at"],
                     "last_aired": row["last_aired_at"],
                     "airing_count": int(row["airing_count"] or 0),
+                    "created_at": str(row["created_at"] or "") or None,
                 }
             )
         return items

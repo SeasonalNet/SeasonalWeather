@@ -25,7 +25,6 @@ class IpawsRuntime:
     def __init__(self, host: Any, formatters: FormatterSubsystem) -> None:
         self.host = host
         self.formatters = formatters
-        self._full_last_by_key: dict[tuple[str, str], dt.datetime] = {}
 
     async def run(self) -> None:
         """
@@ -82,9 +81,8 @@ class IpawsRuntime:
             full_events = set(host.cfg.ipaws.full_events)
             voice_events = set(host.cfg.ipaws.voice_events)
 
-            national = (
-                is_national_scope_event_code(event_code)
-                and any(is_national_same_location(code) for code in (ev.same_fips or []))
+            national = is_national_scope_event_code(event_code) and any(
+                is_national_same_location(code) for code in (ev.same_fips or [])
             )
             should_full = national or event_code in full_events
             should_voice = (not should_full) and (event_code in voice_events)
@@ -133,16 +131,6 @@ class IpawsRuntime:
         host = self.host
         now = dt.datetime.now(tz=host._tz)
 
-        key = (str(ev.identifier or "").strip(), str(ev.sent or "").strip())
-        last = self._full_last_by_key.get(key)
-        if last and (now - last).total_seconds() < 180:
-            log.info(
-                "IPAWS full: cooldown active; skipping id=%s code=%s",
-                ev.identifier,
-                ev.event_code,
-            )
-            return
-
         event_code = (ev.event_code or "").strip().upper()
         event_label = (ev.event or event_code or "Alert").strip()
 
@@ -179,9 +167,7 @@ class IpawsRuntime:
             return
 
         try:
-            dummy = SimpleNamespace(
-                product_type=event_code, awips_id=None, wfo="IPAWS", raw_text=""
-            )
+            dummy = SimpleNamespace(product_type=event_code, awips_id=None, wfo="IPAWS", raw_text="")
 
             title = host._np_alert_title("cap_full", event=event_label)
             meta = host._np_meta(
@@ -195,6 +181,7 @@ class IpawsRuntime:
                     "sw_alert_id": str(ev.identifier or "").strip(),
                 },
             )
+
             async def _render_ipaws_full():
                 return await host.audio_originator.render_alert_audio(
                     dummy,
@@ -209,7 +196,6 @@ class IpawsRuntime:
                 meta=meta,
             )
 
-            self._full_last_by_key[key] = now
             host.last_product_desc = f"IPAWS {event_label}".strip()
 
             # Heightened mode if this code is a toneout type.
@@ -217,9 +203,7 @@ class IpawsRuntime:
                 if event_code and event_code in host.cfg.policy.toneout_product_types:
                     host.last_toneout_at = now
                     host.last_heightened_at = now
-                    host.heightened_until = now + dt.timedelta(
-                        seconds=host.cfg.cycle.min_heightened_seconds
-                    )
+                    host.heightened_until = now + dt.timedelta(seconds=host.cfg.cycle.min_heightened_seconds)
                     host._update_mode()
             except Exception:
                 pass
@@ -230,7 +214,7 @@ class IpawsRuntime:
             try:
                 tracker_id = f"IPAWS:{(ev.identifier or '').strip()}"
                 expires_iso = (ev.expires or "").strip() or (
-                    dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=2)
+                    dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)
                 ).isoformat()
                 alert_entry = ActiveAlert(
                     id=tracker_id,
@@ -242,7 +226,7 @@ class IpawsRuntime:
                     script_text=script,
                     audio_path=str(out_wav),
                     expires=expires_iso,
-                    issued=str(ev.sent or dt.datetime.now(dt.timezone.utc).isoformat()),
+                    issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
                     same_locs=same_locs or same_locs_raw,
                     cycle_only=False,
                     watch_number=None,
@@ -261,9 +245,7 @@ class IpawsRuntime:
                     expires_iso,
                 )
             except Exception:
-                log.exception(
-                    "AlertTracker: failed to register IPAWS FULL code=%s", event_code
-                )
+                log.exception("AlertTracker: failed to register IPAWS FULL code=%s", event_code)
 
             log.info(
                 "IPAWS ACTION: aired FULL code=%s event=%s id=%s sender=%s audio=%s",
@@ -335,6 +317,7 @@ class IpawsRuntime:
                     "sw_alert_id": str(ev.identifier or "").strip(),
                 },
             )
+
             async def _render_ipaws_voice():
                 return await host.audio_originator.render_voice_only_audio(script, prefix="ipawsvoice")
 
@@ -351,7 +334,7 @@ class IpawsRuntime:
             try:
                 tracker_id = f"IPAWS:{(ev.identifier or '').strip()}"
                 expires_iso = (ev.expires or "").strip() or (
-                    dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=2)
+                    dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)
                 ).isoformat()
                 alert_entry = ActiveAlert(
                     id=tracker_id,
@@ -363,7 +346,7 @@ class IpawsRuntime:
                     script_text=script,
                     audio_path=str(out_wav),
                     expires=expires_iso,
-                    issued=str(ev.sent or dt.datetime.now(dt.timezone.utc).isoformat()),
+                    issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
                     same_locs=same_locs or same_locs_raw,
                     cycle_only=True,
                     watch_number=None,

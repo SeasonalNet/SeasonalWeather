@@ -12,7 +12,12 @@ Parse and schema remain owned by the source-mapped configuration compiler.
 Semantic validation consumes its typed tree, exact source spans, origins, and
 redaction decisions. Compatibility is pure over supplied software, schema,
 protocol, job/result, diagnostic/catalog, and capability identities.
-Deprecation and advisory rules are deterministic and versioned. Environmental
+Deprecation and advisory rules are deterministic and versioned. Schema-1
+fields documented as deprecated or ignored emit nonblocking `SWCFG0002`
+findings: `cycle.hwo.max_chars_heightened`,
+`cycle.afd.max_chars_heightened`, `cycle.syn.max_chars_heightened`,
+`cap.full.cooldown_seconds`, and `cap.voice.cooldown_seconds`. These fields
+remain accepted for compatibility and receive a safe remove fix. Environmental
 preflight is separate, explicitly requested, bounded, injectable, and
 read-only.
 

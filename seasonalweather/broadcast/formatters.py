@@ -130,6 +130,7 @@ _STATE_ABBRS -= {"IN", "OR"}
 # --- centralized from seasonalweather/alerts/builder.py ---
 _STATE_ABBR_RE = re.compile(r"\b(" + "|".join(sorted(_STATE_ABBRS)) + r")\b", re.IGNORECASE)
 
+
 # --- centralized from seasonalweather/alerts/builder.py ---
 def _looks_like_all_caps_prose(s: str) -> bool:
     """Return true for NWS all-caps narrative lines that should not be spelled."""
@@ -142,6 +143,7 @@ def _looks_like_all_caps_prose(s: str) -> bool:
     # Avoid converting compact identifiers / product IDs.  Multi-word warning
     # headlines and FOR-scope lines still pass this test.
     return bool(re.search(r"\s", t)) or t.startswith("...")
+
 
 # --- centralized from seasonalweather/alerts/builder.py ---
 def _sentence_case_all_caps_prose(s: str) -> str:
@@ -164,6 +166,7 @@ def _sentence_case_all_caps_prose(s: str) -> str:
     t = _STATE_ABBR_RE.sub(lambda m: m.group(1).upper(), t)
     return t
 
+
 # --- centralized from seasonalweather/alerts/builder.py ---
 _META_SKIP_PREFIXES = (
     "LAT...LON",
@@ -177,11 +180,13 @@ _META_SKIP_PREFIXES = (
 # --- centralized from seasonalweather/alerts/builder.py ---
 _TAGS = ("HAZARD", "SOURCE", "IMPACT")
 
+
 # --- centralized from seasonalweather/alerts/builder.py ---
 @dataclass
 class SpokenAlert:
     title: str
     script: str
+
 
 # --- centralized from seasonalweather/alerts/builder.py ---
 def strip_nws_product_headers(raw: str) -> str:
@@ -306,6 +311,7 @@ def strip_nws_product_headers(raw: str) -> str:
     cleaned = "\n".join(out).strip("\n")
     return cleaned
 
+
 # --- centralized from seasonalweather/alerts/builder.py ---
 def _unwrap_soft_wrap(lines: List[str]) -> List[str]:
     """
@@ -330,6 +336,7 @@ def _unwrap_soft_wrap(lines: List[str]) -> List[str]:
         out.append(ln.rstrip())
     return out
 
+
 # --- centralized from seasonalweather/alerts/builder.py ---
 def _collapse_blank_lines(lines: List[str]) -> List[str]:
     out: List[str] = []
@@ -343,6 +350,7 @@ def _collapse_blank_lines(lines: List[str]) -> List[str]:
     while out and out[-1] == "":
         out.pop()
     return out
+
 
 # --- centralized from seasonalweather/alerts/builder.py ---
 def _find_body_start(lines: List[str]) -> int:
@@ -364,6 +372,7 @@ def _find_body_start(lines: List[str]) -> int:
         if "has issued" in s and "national weather service" in s:
             return i
     return 0
+
 
 # --- centralized from seasonalweather/alerts/builder.py ---
 def _clean_line(s: str) -> str:
@@ -391,6 +400,7 @@ def _clean_line(s: str) -> str:
     # Squash weird spacing
     s2 = _SPACE_RE.sub(" ", s2).strip()
     return s2
+
 
 # --- centralized from seasonalweather/alerts/builder.py ---
 def build_spoken_alert_full(parsed: ParsedProduct, official_text: str) -> SpokenAlert:
@@ -438,9 +448,11 @@ def build_spoken_alert_full(parsed: ParsedProduct, official_text: str) -> Spoken
     script = clean_for_tts(strip_nws_product_headers(script_raw))
     return SpokenAlert(title=title, script=script)
 
+
 # --- centralized from seasonalweather/alerts/builder.py ---
 def build_spoken_alert(parsed: ParsedProduct, official_text: str) -> SpokenAlert:
     return build_spoken_alert_full(parsed, official_text)
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 _MARINE_UGC_RE = re.compile(r"\b(?:ANZ|AMZ|GMZ|LMZ|PHZ|PKZ|PZZ|SLZ)\d{3}\b", re.IGNORECASE)
@@ -578,6 +590,7 @@ def expand_tz_token(token: str) -> str:
         return "local"
     return _TZ_NAME_MAP.get(tok.upper(), tok)
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def fmt_local_from_utc_iso(iso_str: str, *, local_tz: dt.tzinfo | None = None) -> str:
     """Parse an ISO-8601 UTC timestamp and return a human-friendly local time phrase."""
@@ -600,6 +613,7 @@ def fmt_local_from_utc_iso(iso_str: str, *, local_tz: dt.tzinfo | None = None) -
         return f"{hour12}:{local_dt.minute:02d} {ampm} {tz_name}"
     except Exception:
         return ""
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def nws_header_issued_phrase(text: str) -> str | None:
@@ -663,6 +677,7 @@ def nws_header_issued_phrase(text: str) -> str | None:
 
     return None
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def sps_preamble(sent_iso: str | None = None, *, local_tz: dt.tzinfo | None = None) -> str:
     """
@@ -672,6 +687,7 @@ def sps_preamble(sent_iso: str | None = None, *, local_tz: dt.tzinfo | None = No
     if issued:
         return f"And now a Special Weather Statement from your National Weather Service, issued at {issued}."
     return "And now a Special Weather Statement from your National Weather Service."
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def fix_sps_preamble(script: str, official_text: str) -> str:
@@ -694,6 +710,7 @@ def fix_sps_preamble(script: str, official_text: str) -> str:
     out = re.sub(r"(?im)^\s*Special Weather Statement\.\s*", "", out, count=1)
     return out.strip()
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def clean_cap_text(s: str, *, limit: int = 900) -> str:
     """Normalise whitespace, collapse ellipses, strip stray AWIPS IDs."""
@@ -704,6 +721,7 @@ def clean_cap_text(s: str, *, limit: int = 900) -> str:
     if len(s2) > limit:
         s2 = s2[:limit].rstrip() + "..."
     return s2
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def join_oxford(items: list[str]) -> str:
@@ -716,6 +734,7 @@ def join_oxford(items: list[str]) -> str:
     if len(xs) == 2:
         return f"{xs[0]} and {xs[1]}"
     return ", ".join(xs[:-1]) + f", and {xs[-1]}"
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def parse_cap_area_by_state(
@@ -744,9 +763,11 @@ def parse_cap_area_by_state(
             misc.append(s)
     return groups, order, misc
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_is_special_weather_statement(event: str | None) -> bool:
     return str(event or "").strip().lower() == "special weather statement"
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_normalize_nws_headline(parameters: dict[str, list[str]] | None) -> str:
@@ -757,14 +778,17 @@ def cap_normalize_nws_headline(parameters: dict[str, list[str]] | None) -> str:
         nws_hl = nws_hl.capitalize()
     return nws_hl
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 cap_nwsheadline = cap_normalize_nws_headline
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _iter_param_values(parameters: dict[str, list[str]] | None, key: str) -> list[str]:
     params = parameters or {}
     vals = params.get(key) or []
     return [str(v).strip() for v in vals if str(v).strip()]
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _same_codes_from_event(ev: Any) -> list[str]:
@@ -776,6 +800,7 @@ def _same_codes_from_event(ev: Any) -> list[str]:
             out.append(s.zfill(6))
     return out
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _same_codes_from_parameters(parameters: dict[str, list[str]] | None) -> list[str]:
     out: list[str] = []
@@ -786,12 +811,14 @@ def _same_codes_from_parameters(parameters: dict[str, list[str]] | None) -> list
                 out.append(s.zfill(6))
     return out
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _has_marine_ugc(parameters: dict[str, list[str]] | None) -> bool:
     for raw in _iter_param_values(parameters, "UGC"):
         if _MARINE_UGC_RE.search(raw):
             return True
     return False
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _has_marine_vtec(vtec: list[str] | None) -> bool:
@@ -801,10 +828,12 @@ def _has_marine_vtec(vtec: list[str] | None) -> bool:
             return True
     return False
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _looks_marine_text(area_desc: str | None) -> bool:
     text = str(area_desc or "").strip().lower()
     return bool(text) and any(hint in text for hint in _MARINE_AREA_HINTS)
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_statement_area_noun(
@@ -828,6 +857,7 @@ def cap_statement_area_noun(
         return "areas"
     return "counties"
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_area_label(ev: Any) -> str:
     """Back-compat alias."""
@@ -838,6 +868,7 @@ def cap_area_label(ev: Any) -> str:
         vtec=getattr(ev, "vtec", None) or [],
         ev=ev,
     )
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_statement_intro(
@@ -850,10 +881,12 @@ def cap_statement_intro(
         return sps_preamble(sent_iso)
     return "This is a statement from the National Weather Service."
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_uses_sps_preamble(ev: Any, event: str | None) -> bool:
     """Back-compat alias."""
     return cap_is_special_weather_statement(event)
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_full_opening_line(
@@ -871,6 +904,7 @@ def cap_full_opening_line(
     if nws_hl:
         return nws_hl if nws_hl.endswith((".", "!", "?")) else nws_hl + "."
     return f"{str(event).strip()}."
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 @dataclass(frozen=True)
@@ -892,6 +926,7 @@ class NwsAlertTextInput:
     parameters: dict | None = None
     vtec: list[str] | None = None
     vtec_actions: set[str] | None = None
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_nws_full_alert_script(
@@ -923,6 +958,7 @@ def build_nws_full_alert_script(
         lines.append(instr)
 
     return "\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_nws_voice_alert_script(
@@ -962,6 +998,7 @@ def build_nws_voice_alert_script(
 
     return "\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 _EXPIRY_SUMMARY_TZ_RE = re.compile(
     r"\b(EDT|EST|CDT|CST|MDT|MST|PDT|PST|AKDT|AKST|HST)\b",
@@ -970,6 +1007,7 @@ _EXPIRY_SUMMARY_TZ_RE = re.compile(
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 _EXPIRY_SUMMARY_AMPM_RE = re.compile(r"\b(AM|PM)\b", re.IGNORECASE)
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _normalize_expiry_summary_line(line: str) -> str:
@@ -991,6 +1029,7 @@ def _normalize_expiry_summary_line(line: str) -> str:
         s += "."
     return s
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_expiry_summary_line(text: str) -> str:
     """
@@ -1011,6 +1050,7 @@ def cap_expiry_summary_line(text: str) -> str:
         return ""
     return _normalize_expiry_summary_line(m.group(1))
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def cap_prefers_statement_update_script(event: str, vtec_actions: set[str]) -> bool:
     """
@@ -1027,6 +1067,7 @@ def cap_prefers_statement_update_script(event: str, vtec_actions: set[str]) -> b
         return False
     return e.endswith("advisory") or e.endswith("statement") or e.endswith("message")
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def expiry_summary_script(official_text: str) -> str | None:
     """
@@ -1038,6 +1079,7 @@ def expiry_summary_script(official_text: str) -> str | None:
     if not line:
         return None
     return line
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_statement_vtec_action_script(
@@ -1098,6 +1140,7 @@ def build_statement_vtec_action_script(
     elif event:
         lines.append(f"The {event} has been updated.")
     return "\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_warning_vtec_action_script(
@@ -1177,6 +1220,7 @@ def build_warning_vtec_action_script(
 
     return "\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 _SEG_VTEC_RE = re.compile(
     r"/[A-Z]\.(?P<act>[A-Z]{3})\.[A-Z]{4}\.[A-Z0-9]{2}\.[A-Z]\.\d{4}\.",
@@ -1251,6 +1295,7 @@ _TZ_FIX_RE = re.compile(r"\b(EDT|EST|CDT|CST|MDT|MST|PDT|PST|AKDT|AKST|HST)\b", 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 _AMPM_FIX_RE = re.compile(r"\b(AM|PM)\b", re.IGNORECASE)
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _fix_headline_case(h: str) -> str:
     """ALL-CAPS NWS headline → sentence case, preserving TZ abbreviations."""
@@ -1270,6 +1315,7 @@ def _fix_headline_case(h: str) -> str:
     h = _AMPM_FIX_RE.sub(lambda m: m.group(1).upper(), h)
     return h
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 @dataclass
 class NwwsProductSegment:
@@ -1281,6 +1327,7 @@ class NwwsProductSegment:
     reason_text: str  # Why the event is occurring/ending (narrative prose)
     precautions: str  # PRECAUTIONARY/PREPAREDNESS content
     expiry_phrase: str
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _split_nwws_vtec_sections(product_text: str) -> list[str]:
@@ -1313,6 +1360,7 @@ def _split_nwws_vtec_sections(product_text: str) -> list[str]:
 
     return sections
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _extract_wrapped_headline(lines: list[str]) -> tuple[str, int, int]:
     """Extract a possibly wrapped ...headline... block."""
@@ -1343,11 +1391,13 @@ def _extract_wrapped_headline(lines: list[str]) -> tuple[str, int, int]:
 
     return "", -1, -1
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _clean_county_area_text(raw: str) -> str:
     text = re.sub(r"\s+", " ", (raw or "").strip()).strip("-")
     text = re.sub(r"-\s*", "; ", text).strip(" ;")
     return text
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _extract_county_area_text(lines: list[str]) -> str:
@@ -1370,6 +1420,7 @@ def _extract_county_area_text(lines: list[str]) -> str:
             continue
         area_parts.append(s)
     return _clean_county_area_text(" ".join(area_parts))
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def parse_nwws_product_segments(product_text: str) -> list[NwwsProductSegment]:
@@ -1505,12 +1556,14 @@ def parse_nwws_product_segments(product_text: str) -> list[NwwsProductSegment]:
 
     return [s for s in segments if s.actions]
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _ensure_sentence(text: str) -> str:
     s = (text or "").strip()
     if s and not s.endswith((".", "!", "?")):
         s += "."
     return s
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _reason_starts_with_event_terminal_scope(event_label: str, reason_text: str) -> bool:
@@ -1530,6 +1583,7 @@ def _reason_starts_with_event_terminal_scope(event_label: str, reason_text: str)
         r")\b"
     )
     return re.search(terminal_re, reason, flags=re.IGNORECASE) is not None
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_nwws_partial_cancel_script(
@@ -1608,6 +1662,7 @@ def build_nwws_partial_cancel_script(
         return ""
     return "\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_nwws_terminal_cancel_expiry_script(
     event_label: str,
@@ -1638,6 +1693,7 @@ def build_nwws_terminal_cancel_expiry_script(
         return ""
 
     return build_nwws_partial_cancel_script(event_label, terminal_segments)
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 _WATCH_VTEC_RE = re.compile(
@@ -1670,6 +1726,7 @@ _WCN_STATE_COUNT_RE = re.compile(
     re.IGNORECASE,
 )
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _watch_vtec_match(raw: object, wanted_action: str) -> re.Match[str] | None:
     match = _WATCH_VTEC_RE.search(str(raw).strip().upper())
@@ -1678,6 +1735,7 @@ def _watch_vtec_match(raw: object, wanted_action: str) -> re.Match[str] | None:
     if match.group("sig") != "A" or match.group("phen") not in {"TO", "SV"}:
         return None
     return match
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _parse_watch_vtec(vtec: list[str] | None, *, action: str | None = None) -> dict[str, Any] | None:
@@ -1698,6 +1756,7 @@ def _parse_watch_vtec(vtec: list[str] | None, *, action: str | None = None) -> d
         }
     return None
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _parse_vtec_time_utc(token: str) -> dt.datetime | None:
     s = (token or "").strip().upper()
@@ -1713,6 +1772,7 @@ def _parse_vtec_time_utc(token: str) -> dt.datetime | None:
         return dt.datetime(year, month, day, int(hm[:2]), int(hm[2:]), tzinfo=dt.timezone.utc)
     except Exception:
         return None
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _watch_time_phrase(
@@ -1751,6 +1811,7 @@ def _watch_time_phrase(
         return f"{t} tomorrow night" if part == "tonight" else f"{t} tomorrow {part}"
     return f"{t} on {end_local.strftime('%A')}"
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _clean_wcn_area_name(s: str) -> str:
     out = re.sub(r"\s+", " ", (s or "").strip(" .;,-\t"))
@@ -1769,6 +1830,7 @@ def _clean_wcn_area_name(s: str) -> str:
     for a, b in fixes.items():
         out = out.replace(a, b)
     return out
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _looks_like_wcn_area_name(line: str) -> bool:
@@ -1790,6 +1852,7 @@ def _looks_like_wcn_area_name(line: str) -> bool:
     )
     return not any(s.startswith(p) for p in bad_prefixes)
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _split_wcn_area_line(line: str) -> list[str]:
     s = (line or "").strip()
@@ -1802,6 +1865,7 @@ def _split_wcn_area_line(line: str) -> list[str]:
     if not parts:
         parts = [s]
     return [_clean_wcn_area_name(p) for p in parts if _clean_wcn_area_name(p)]
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _extract_wcn_area_desc(text: str) -> str:
@@ -1880,6 +1944,7 @@ def _extract_wcn_area_desc(text: str) -> str:
         parts.extend(f"{name}, {st}" for name in groups.get(st, []))
     return "; ".join(p for p in parts if p).strip()
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _watch_area_group_phrases(groups: dict[str, list[str]], order: list[str]) -> list[str]:
     segs: list[str] = []
@@ -1889,6 +1954,7 @@ def _watch_area_group_phrases(groups: dict[str, list[str]], order: list[str]) ->
         if county_list:
             segs.append(f"in {st_full}: {county_list}")
     return segs
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _watch_area_sentence(area_desc: str) -> str:
@@ -1913,6 +1979,7 @@ def _watch_area_sentence(area_desc: str) -> str:
         lines.append(f"This watch includes the following areas: {area_desc.strip(' .')}.")
 
     return "\n".join(lines).strip()
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _watch_lifecycle_area_phrase(area_desc: str) -> str:
@@ -1942,10 +2009,12 @@ def _watch_lifecycle_area_phrase(area_desc: str) -> str:
         return "the following areas: " + area_desc.strip(" .")
     return ""
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def extract_nwws_wcn_area_desc(text: str) -> str:
     """Public wrapper for extracting CAP-like areaDesc from an NWWS WCN product."""
     return _extract_wcn_area_desc(text)
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _wcn_area_match_key(name: str, state: str = "") -> str:
@@ -1957,6 +2026,7 @@ def _wcn_area_match_key(name: str, state: str = "") -> str:
     n = re.sub(r"\bTHE\b", " ", n, flags=re.IGNORECASE)
     blob = f"{n} {st}"
     return re.sub(r"[^a-z0-9]+", "", blob.lower())
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def match_nwws_wcn_area_same(area_desc: str, same_label_by_code: dict[str, str]) -> list[str]:
@@ -2007,6 +2077,7 @@ def match_nwws_wcn_area_same(area_desc: str, same_label_by_code: dict[str, str])
             out.append(c)
     return out
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_watch_reminder(kind: str) -> str:
     """Return the canonical WCN/CAP watch reminder prose."""
@@ -2030,6 +2101,7 @@ def _watch_label_and_remember(kind: str, watch_number: int | None) -> tuple[str,
     watch_label = "Tornado Watch" if kind == "tornado" else "Severe Thunderstorm Watch"
     label_with_num = f"{watch_label} Number {watch_number}" if watch_number is not None else watch_label
     return watch_label, label_with_num, build_watch_reminder(kind)
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _watch_section_script_lines(
@@ -2069,6 +2141,7 @@ def _watch_section_script_lines(
             return [f"{label_with_num} is now in effect{until_part}, and now includes {area_phrase}."]
         return [f"{label_with_num} is now in effect{until_part}, and now includes additional areas."]
     return []
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_nwws_watch_partial_cancel_script(
@@ -2134,6 +2207,7 @@ def build_nwws_watch_partial_cancel_script(
         "or internet sources for the latest severe weather information."
     )
     return "\n\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_nwws_watch_vtec_script(
@@ -2203,6 +2277,7 @@ def build_nwws_watch_vtec_script(
     )
     return "\n\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _wcn_action_sections(
     official_text: str,
@@ -2220,6 +2295,7 @@ def _wcn_action_sections(
             area_desc = ""
         sections.append((parsed, area_desc))
     return sections
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _wcn_action_lines(
@@ -2239,6 +2315,7 @@ def _wcn_action_lines(
         return _wcn_new_action_lines(sections, area_text=area_text, label_with_num=label_with_num, until=until)
     return _wcn_lifecycle_action_lines(sections, area_text=area_text, local_tz=local_tz, now=now)
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _wcn_new_action_lines(
     sections: list[tuple[dict[str, Any], str]],
@@ -2255,6 +2332,7 @@ def _wcn_new_action_lines(
         if area_sentence and area_sentence not in lines:
             lines.append(area_sentence)
     return lines
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _wcn_lifecycle_action_lines(
@@ -2278,6 +2356,7 @@ def _wcn_lifecycle_action_lines(
             )
         )
     return lines
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_nwws_watch_action_script(
@@ -2324,6 +2403,7 @@ def build_nwws_watch_action_script(
         return ""
     return _finish_wcn_action_script(sections, wanted_action, lines)
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def _finish_wcn_action_script(
     sections: list[tuple[dict[str, Any], str]],
@@ -2342,6 +2422,7 @@ def _finish_wcn_action_script(
     )
     return "\n\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 @dataclass(frozen=True)
 class NwwsScriptRenderResult:
@@ -2349,6 +2430,7 @@ class NwwsScriptRenderResult:
     changed: bool = False
     renderer: str = "base"
     notes: tuple[str, ...] = ()
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def build_nwws_statement_vtec_action_script(
@@ -2370,6 +2452,7 @@ def build_nwws_statement_vtec_action_script(
         parameters=None,
         sps_preamble=lambda sent_iso=None: sps_preamble(sent_iso),
     )
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def render_nws_product_script(
@@ -2530,10 +2613,12 @@ def render_nws_product_script(
         notes=tuple(notes),
     )
 
+
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 def render_nwws_product_script(**kwargs) -> NwwsScriptRenderResult:
     """Compatibility wrapper for the central NWS product formatter."""
     return render_nws_product_script(**kwargs)
+
 
 # --- centralized from seasonalweather/broadcast/product_text.py ---
 __all__ = [
@@ -2598,6 +2683,7 @@ _pt_join_oxford = join_oxford
 _pt_parse_cap_area_by_state = parse_cap_area_by_state
 _pt_nws_header_issued_phrase = nws_header_issued_phrase
 _pt_sps_preamble = sps_preamble
+
 
 # --- centralized from seasonalweather/broadcast/cap_text.py ---
 class CapTextRenderer:
@@ -2672,10 +2758,15 @@ class CapTextRenderer:
             d = mm.group(1)
             hm = mm.group(2)
             if len(d) == 8:
-                year = int(d[0:4]); month = int(d[4:6]); day = int(d[6:8])
+                year = int(d[0:4])
+                month = int(d[4:6])
+                day = int(d[6:8])
             else:
-                year = 2000 + int(d[0:2]); month = int(d[2:4]); day = int(d[4:6])
-            hour = int(hm[0:2]); minute = int(hm[2:4])
+                year = 2000 + int(d[0:2])
+                month = int(d[2:4])
+                day = int(d[4:6])
+            hour = int(hm[0:2])
+            minute = int(hm[2:4])
             try:
                 return dt.datetime(year, month, day, hour, minute, tzinfo=dt.timezone.utc)
             except Exception:
@@ -2731,13 +2822,57 @@ class CapTextRenderer:
             return ", ".join(xs[:-1]) + f", and {xs[-1]}"
 
         STATE_NAME = {
-            "AL":"Alabama","AK":"Alaska","AZ":"Arizona","AR":"Arkansas","CA":"California","CO":"Colorado","CT":"Connecticut",
-            "DE":"Delaware","DC":"the District of Columbia","FL":"Florida","GA":"Georgia","HI":"Hawaii","ID":"Idaho","IL":"Illinois",
-            "IN":"Indiana","IA":"Iowa","KS":"Kansas","KY":"Kentucky","LA":"Louisiana","ME":"Maine","MD":"Maryland","MA":"Massachusetts",
-            "MI":"Michigan","MN":"Minnesota","MS":"Mississippi","MO":"Missouri","MT":"Montana","NE":"Nebraska","NV":"Nevada","NH":"New Hampshire",
-            "NJ":"New Jersey","NM":"New Mexico","NY":"New York","NC":"North Carolina","ND":"North Dakota","OH":"Ohio","OK":"Oklahoma","OR":"Oregon",
-            "PA":"Pennsylvania","RI":"Rhode Island","SC":"South Carolina","SD":"South Dakota","TN":"Tennessee","TX":"Texas","UT":"Utah","VT":"Vermont",
-            "VA":"Virginia","WA":"Washington","WV":"West Virginia","WI":"Wisconsin","WY":"Wyoming",
+            "AL": "Alabama",
+            "AK": "Alaska",
+            "AZ": "Arizona",
+            "AR": "Arkansas",
+            "CA": "California",
+            "CO": "Colorado",
+            "CT": "Connecticut",
+            "DE": "Delaware",
+            "DC": "the District of Columbia",
+            "FL": "Florida",
+            "GA": "Georgia",
+            "HI": "Hawaii",
+            "ID": "Idaho",
+            "IL": "Illinois",
+            "IN": "Indiana",
+            "IA": "Iowa",
+            "KS": "Kansas",
+            "KY": "Kentucky",
+            "LA": "Louisiana",
+            "ME": "Maine",
+            "MD": "Maryland",
+            "MA": "Massachusetts",
+            "MI": "Michigan",
+            "MN": "Minnesota",
+            "MS": "Mississippi",
+            "MO": "Missouri",
+            "MT": "Montana",
+            "NE": "Nebraska",
+            "NV": "Nevada",
+            "NH": "New Hampshire",
+            "NJ": "New Jersey",
+            "NM": "New Mexico",
+            "NY": "New York",
+            "NC": "North Carolina",
+            "ND": "North Dakota",
+            "OH": "Ohio",
+            "OK": "Oklahoma",
+            "OR": "Oregon",
+            "PA": "Pennsylvania",
+            "RI": "Rhode Island",
+            "SC": "South Carolina",
+            "SD": "South Dakota",
+            "TN": "Tennessee",
+            "TX": "Texas",
+            "UT": "Utah",
+            "VT": "Vermont",
+            "VA": "Virginia",
+            "WA": "Washington",
+            "WV": "West Virginia",
+            "WI": "Wisconsin",
+            "WY": "Wyoming",
         }
 
         # ---- Extract watch number + end time from VTEC ----
@@ -2980,7 +3115,9 @@ class CapTextRenderer:
         if not lines:
             return self._build_cap_watch_script(ev)
 
-        lines.append("Stay tuned to NOAA Weather Radio, commercial radio, and television outlets for the latest severe weather information.")
+        lines.append(
+            "Stay tuned to NOAA Weather Radio, commercial radio, and television outlets for the latest severe weather information."
+        )
         return "\n".join(ln.strip() for ln in lines if ln and ln.strip()).strip()
 
     def _build_watch_expansion_script(self, ev: CapAlertEvent) -> str:
@@ -3102,13 +3239,16 @@ class CapTextRenderer:
     def fmt_local_from_utc_iso(self, iso_str: str) -> str:
         return self._fmt_local_from_utc_iso(iso_str)
 
+
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 _TEST_EVENT_CODES = {"DMO", "NAT", "NPT", "NST", "RMT", "RWT"}
+
 
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def _article(word: str) -> str:
     w = str(word or "").strip()
     return "an" if w[:1].lower() in {"a", "e", "i", "o", "u"} else "a"
+
 
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def _sentence(text: str) -> str:
@@ -3116,6 +3256,7 @@ def _sentence(text: str) -> str:
     if not s:
         return ""
     return s if s.endswith((".", "!", "?")) else s + "."
+
 
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def _join_human(items: Sequence[str]) -> str:
@@ -3135,6 +3276,7 @@ def _join_human(items: Sequence[str]) -> str:
         return f"{values[0]} and {values[1]}"
     return ", ".join(values[:-1]) + f", and {values[-1]}"
 
+
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def _parse_duration_minutes(tttt: str | None) -> int | None:
     raw = str(tttt or "").strip()
@@ -3145,6 +3287,7 @@ def _parse_duration_minutes(tttt: str | None) -> int | None:
     if minutes > 59:
         return None
     return hours * 60 + minutes
+
 
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def _same_jday_to_utc(jjjhhmm: str | None, *, now_utc: dt.datetime | None = None) -> dt.datetime | None:
@@ -3174,6 +3317,7 @@ def _same_jday_to_utc(jjjhhmm: str | None, *, now_utc: dt.datetime | None = None
         return None
     return min(candidates, key=lambda candidate: abs((candidate - now).total_seconds()))
 
+
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def _fmt_when(value: dt.datetime, *, tz: dt.tzinfo | None = None) -> str:
     target = value
@@ -3188,15 +3332,18 @@ def _fmt_when(value: dt.datetime, *, tz: dt.tzinfo | None = None) -> str:
     except Exception:
         return target.isoformat()
 
+
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def parse_duration_minutes(tttt: str | None) -> int | None:
     """Public formatter-subsystem port for ERN duration parsing."""
     return _parse_duration_minutes(tttt)
 
+
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def same_jday_to_utc(jjjhhmm: str | None, *, now_utc: dt.datetime | None = None) -> dt.datetime | None:
     """Public formatter-subsystem port for ERN start-time parsing."""
     return _same_jday_to_utc(jjjhhmm, now_utc=now_utc)
+
 
 # --- centralized from seasonalweather/broadcast/ern_script.py ---
 def build_ern_relay_script(
@@ -3249,6 +3396,7 @@ def build_ern_relay_script(
         lines.extend(("This is only a test.", "End of test message."))
     return "\n".join(line.strip() for line in lines if line and line.strip())
 
+
 # --- centralized from seasonalweather/broadcast/ipaws_text.py ---
 def build_ipaws_script(ev: Any) -> str:
     """
@@ -3285,9 +3433,7 @@ def build_ipaws_script(ev: Any) -> str:
 
     # Preamble line.
     if authority:
-        lines.append(
-            f"The following message is transmitted at the request of {authority}."
-        )
+        lines.append(f"The following message is transmitted at the request of {authority}.")
     else:
         # Fallback when senderName is generic or absent.
         lines.append("The following message is transmitted at the request of local authorities.")
@@ -3311,6 +3457,7 @@ def build_ipaws_script(ev: Any) -> str:
         lines.append(instruction)
 
     return "\n".join(ln.strip() for ln in lines if ln.strip()).strip()
+
 
 # --- centralized from seasonalweather/broadcast/now.py ---
 _NOW_MARKER_RE = re.compile(r"^\s*\.NOW\.\.\.\s*$", re.IGNORECASE)
@@ -3343,6 +3490,7 @@ _LOCATIONS_INCLUDE_RE = re.compile(
     r"^(Locations?\s+(?:impacted|affected)\s+include)\.{3}\s*$",
     re.IGNORECASE,
 )
+
 
 # --- centralized from seasonalweather/broadcast/now.py ---
 def extract_now_narrative(product_text: str) -> str:
@@ -3387,6 +3535,7 @@ def extract_now_narrative(product_text: str) -> str:
     _flush()
     return "\n".join(p for p in paragraphs if p).strip()
 
+
 # --- centralized from seasonalweather/broadcast/now.py ---
 def build_now_script(product_text: str, *, intro: str) -> str:
     """Build TTS-ready routine-cycle narration for a NOW product."""
@@ -3399,6 +3548,7 @@ def build_now_script(product_text: str, *, intro: str) -> str:
         lead += "."
 
     return clean_for_tts(f"{lead}\n{body}").strip()
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 log = logging.getLogger("seasonalweather.broadcast.pns")
@@ -3472,6 +3622,7 @@ _MONTHS = {
     "DICIEMBRE": 12,
 }
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 @dataclass(frozen=True)
 class PnsSubtypeConfig:
@@ -3490,6 +3641,7 @@ class PnsSubtypeConfig:
     require_same_day: bool = False
     max_chars: int = 1800
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 @dataclass(frozen=True)
 class PnsPolicyConfig:
@@ -3504,6 +3656,7 @@ class PnsPolicyConfig:
         "metadata",
     )
     subtypes: tuple[PnsSubtypeConfig, ...] = field(default_factory=tuple)
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 @dataclass(frozen=True)
@@ -3523,6 +3676,7 @@ class PnsDecision:
     @property
     def is_audio(self) -> bool:
         return self.action == "audio" and bool(self.script_text.strip())
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def default_pns_subtypes() -> tuple[PnsSubtypeConfig, ...]:
@@ -3565,6 +3719,7 @@ def default_pns_subtypes() -> tuple[PnsSubtypeConfig, ...]:
         ),
     )
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _as_tuple_strings(value: Any) -> tuple[str, ...]:
     if value is None:
@@ -3574,6 +3729,7 @@ def _as_tuple_strings(value: Any) -> tuple[str, ...]:
     if isinstance(value, Iterable):
         return tuple(str(v) for v in value if str(v).strip())
     return ()
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def policy_from_config(cfg: Any) -> PnsPolicyConfig:
@@ -3617,6 +3773,7 @@ def policy_from_config(cfg: Any) -> PnsPolicyConfig:
         subtypes=tuple(subtypes),
     )
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _parse_dt(value: Any) -> dt.datetime | None:
     if isinstance(value, dt.datetime):
@@ -3635,6 +3792,7 @@ def _parse_dt(value: Any) -> dt.datetime | None:
         out = out.replace(tzinfo=dt.timezone.utc)
     return out.astimezone(dt.timezone.utc)
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _parse_nws_issued_match(match: re.Match[str]) -> dt.datetime | None:
     hhmm = match.group("hhmm")
@@ -3651,9 +3809,9 @@ def _parse_nws_issued_match(match: re.Match[str]) -> dt.datetime | None:
     if not month or tzinfo is None or not day_raw:
         return None
     try:
-        return dt.datetime(
-            int(match.group("year")), month, int(day_raw), hour, minute, tzinfo=tzinfo
-        ).astimezone(dt.timezone.utc)
+        return dt.datetime(int(match.group("year")), month, int(day_raw), hour, minute, tzinfo=tzinfo).astimezone(
+            dt.timezone.utc
+        )
     except Exception:
         return None
 
@@ -3669,6 +3827,7 @@ def parse_nws_header_issued_dt(text: str, fallback: Any = None) -> dt.datetime |
         if parsed is not None:
             return parsed
     return _parse_dt(fallback)
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def pns_text_same_issuance(
@@ -3693,6 +3852,7 @@ def pns_text_same_issuance(
     if raw_issued is None or candidate_issued is None:
         return False
     return abs((candidate_issued - raw_issued).total_seconds()) <= max(0.0, tolerance_seconds)
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def parse_ugc_expiry_utc(text: str, issued_utc: dt.datetime | None) -> dt.datetime | None:
@@ -3734,6 +3894,7 @@ def parse_ugc_expiry_utc(text: str, issued_utc: dt.datetime | None) -> dt.dateti
     future = [c for c in candidates if c >= base - dt.timedelta(minutes=10)]
     return min(future, key=lambda c: abs(c - base)) if future else min(candidates, key=lambda c: abs(c - base))
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _split_spoken_candidate(text: str, delimiter: str) -> str:
     cleaned = (text or "").replace("\r", "")
@@ -3746,21 +3907,25 @@ def _split_spoken_candidate(text: str, delimiter: str) -> str:
             cleaned = cleaned[: m.start()]
     return cleaned
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _headline_lines(text: str) -> list[str]:
     stripped = strip_nws_product_headers(text or "")
     lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
     return lines[:8]
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _contains_any(haystack: str, needles: Sequence[str]) -> bool:
     h = haystack.lower()
     return any(str(n).strip().lower() in h for n in needles if str(n).strip())
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _contains_all(haystack: str, needles: Sequence[str]) -> bool:
     h = haystack.lower()
     return all(str(n).strip().lower() in h for n in needles if str(n).strip())
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _aligned_table_rows(lines: list[str]) -> int:
@@ -3772,6 +3937,7 @@ def _aligned_table_rows(lines: list[str]) -> int:
         if re.search(r"\S\s{2,}\S", s) and len(_NUMBER_RE.findall(s)) >= 2:
             count += 1
     return count
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def detect_computer_block_signals(text: str) -> tuple[str, ...]:
@@ -3796,6 +3962,7 @@ def detect_computer_block_signals(text: str) -> tuple[str, ...]:
         signals.append("latlon_rows")
     return tuple(dict.fromkeys(signals))
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _match_subtype(text: str, subtype: PnsSubtypeConfig) -> bool:
     if not subtype.enabled:
@@ -3811,6 +3978,7 @@ def _match_subtype(text: str, subtype: PnsSubtypeConfig) -> bool:
     if subtype.reject_contains and _contains_any(full_text, subtype.reject_contains):
         return False
     return True
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _build_script(text: str, subtype: PnsSubtypeConfig, delimiter: str) -> str:
@@ -3851,9 +4019,11 @@ def _build_script(text: str, subtype: PnsSubtypeConfig, delimiter: str) -> str:
         return intro + "\n\n" + script.strip()
     return script.strip()
 
+
 # --- centralized from seasonalweather/broadcast/pns.py ---
 def _sha1_12(value: str) -> str:
     return hashlib.sha1(value.encode("utf-8", "ignore"), usedforsecurity=False).hexdigest()[:12]
+
 
 # --- centralized from seasonalweather/broadcast/pns.py ---
 class PnsStateMachine:
@@ -4019,6 +4189,7 @@ class PnsStateMachine:
             reason="accepted",
         )
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 _EXPECTED_AWIPS = "OFFNT2"
 
@@ -4079,6 +4250,7 @@ _WARNING_RE = re.compile(
     re.IGNORECASE,
 )
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 @dataclass(frozen=True)
 class Offnt2ZoneForecast:
@@ -4087,6 +4259,7 @@ class Offnt2ZoneForecast:
     zone_ids: tuple[str, ...]
     text: str
     warning_headlines: tuple[str, ...] = ()
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 @dataclass(frozen=True)
@@ -4098,11 +4271,13 @@ class Offnt2Product:
     synopsis: str | None
     zones: tuple[Offnt2ZoneForecast, ...]
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _offnt2_clean_line(value: str) -> str:
     value = value.replace("\r", "").replace("—", "-")
     value = re.sub(r"\s+", " ", value).strip(" \t").lstrip(".").strip()
     return value
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _is_routing_line(value: str) -> bool:
@@ -4115,6 +4290,7 @@ def _is_routing_line(value: str) -> bool:
         return False
     return bool(re.fullmatch(r"\d{6}", parts[-1]))
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _routing_zones(value: str) -> tuple[str, ...] | None:
     if not _is_routing_line(value):
@@ -4125,9 +4301,11 @@ def _routing_zones(value: str) -> tuple[str, ...] | None:
     zones.extend(f"{prefix}{part}" for part in parts[1:-1])
     return tuple(zones)
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _is_issuance_line(value: str) -> bool:
     return bool(_ISSUANCE_RE.fullmatch(value))
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _spoken_period_line(value: str) -> str:
@@ -4137,6 +4315,7 @@ def _spoken_period_line(value: str) -> str:
     period = _PERIOD_MAP[match.group(1).upper()]
     remainder = match.group(2).strip()
     return f"{period}. {remainder}" if remainder else f"{period}."
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _issuance_preamble_indices(lines: Sequence[str]) -> set[int]:
@@ -4150,6 +4329,7 @@ def _issuance_preamble_indices(lines: Sequence[str]) -> set[int]:
                 break
             skipped.add(previous)
     return skipped
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _clean_section(lines: Sequence[str]) -> tuple[str, tuple[str, ...]]:
@@ -4174,6 +4354,7 @@ def _clean_section(lines: Sequence[str]) -> tuple[str, tuple[str, ...]]:
         cleaned.append(line)
     return " ".join(cleaned), tuple(warnings)
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _identity(lines: Sequence[str]) -> tuple[str, str] | None:
     header = "\n".join(lines[:32])
@@ -4189,6 +4370,7 @@ def _identity(lines: Sequence[str]) -> tuple[str, str] | None:
         return None
     return _EXPECTED_AWIPS, _EXPECTED_WMO
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _routing_sections(lines: Sequence[str]) -> list[tuple[int, tuple[str, ...]]]:
     routing: list[tuple[int, tuple[str, ...]]] = []
@@ -4197,6 +4379,7 @@ def _routing_sections(lines: Sequence[str]) -> list[tuple[int, tuple[str, ...]]]
         if routing_zones:
             routing.append((index, routing_zones))
     return routing
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _extract_synopsis(lines: Sequence[str]) -> str | None:
@@ -4215,6 +4398,7 @@ def _extract_synopsis(lines: Sequence[str]) -> str | None:
     synopsis, _ = _clean_section(synopsis_lines)
     return synopsis.strip(" .") if synopsis else None
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _parse_zones(
     lines: Sequence[str], routing: Sequence[tuple[int, tuple[str, ...]]]
@@ -4229,6 +4413,7 @@ def _parse_zones(
         if body:
             zones.append(Offnt2ZoneForecast(zone_ids=zone_ids, text=body, warning_headlines=warnings))
     return tuple(zones)
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def parse_offnt2_product(raw: str | None) -> Offnt2Product | None:
@@ -4249,22 +4434,27 @@ def parse_offnt2_product(raw: str | None) -> Offnt2Product | None:
         _parse_zones(lines, routing),
     )
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _canonical(value: str | None) -> str:
     return re.sub(r"[^a-z0-9 ]+", " ", (value or "").lower()).strip()
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _same_synopsis(left: str | None, right: str | None) -> bool:
     a, b = _canonical(left), _canonical(right)
     return bool(a and b and (a == b or a in b or b in a))
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _word_count(value: str) -> int:
     return len(value.split())
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _within_budget(value: str, max_chars: int, max_words: int) -> bool:
     return (not max_chars or len(value) <= max_chars) and (not max_words or _word_count(value) <= max_words)
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _append_optional(base: str, addition: str, max_chars: int, max_words: int) -> str:
@@ -4274,6 +4464,7 @@ def _append_optional(base: str, addition: str, max_chars: int, max_words: int) -
     if max_words and _word_count(candidate) > max_words:
         return base
     return candidate
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _zone_parts(label: str, block: Offnt2ZoneForecast) -> tuple[str, str]:
@@ -4285,6 +4476,7 @@ def _zone_parts(label: str, block: Offnt2ZoneForecast) -> tuple[str, str]:
     for warning in block.warning_headlines:
         remaining = re.sub(re.escape(warning), "", remaining, flags=re.IGNORECASE)
     return protected, re.sub(r"\s+", " ", remaining).strip(" .")
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _trim_zone_body(protected: str, remaining: str, max_chars: int, max_words: int) -> str:
@@ -4298,6 +4490,7 @@ def _trim_zone_body(protected: str, remaining: str, max_chars: int, max_words: i
             break
         words.append(word)
     return f"{protected} {' '.join(words)}".strip()
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _append_zone(
@@ -4323,10 +4516,12 @@ def _append_zone(
         return None
     return trimmed
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _configured_zones(configured_zones: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
     configured = [(str(zone).upper().strip(), str(label).strip()) for zone, label in configured_zones]
     return [(zone, label or zone) for zone, label in configured if re.fullmatch(r"ANZ\d{3}", zone)]
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _rotated_zones(
@@ -4337,6 +4532,7 @@ def _rotated_zones(
     period = max(1, rotate_period_s)
     offset = (int(now.timestamp() // period) * (rotate_step or 1)) % len(configured)
     return configured[offset:] + configured[:offset]
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _selected_zones(product: Offnt2Product, rotated: Sequence[tuple[str, str]]) -> list[tuple[str, Offnt2ZoneForecast]]:
@@ -4350,6 +4546,7 @@ def _selected_zones(product: Offnt2Product, rotated: Sequence[tuple[str, str]]) 
                 break
     return selected
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _prioritized_zones(
     selected: list[tuple[str, Offnt2ZoneForecast]], heightened: bool, defer_in_heightened: bool
@@ -4358,6 +4555,7 @@ def _prioritized_zones(
     if heightened and defer_in_heightened:
         return warning_selected or None
     return warning_selected + [item for item in selected if not item[1].warning_headlines]
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def _append_synopsis(
@@ -4376,6 +4574,7 @@ def _append_synopsis(
     if _same_synopsis(product.synopsis, cwf_synopsis):
         return text
     return _append_optional(text, f"Synopsis. {product.synopsis}.", max_chars, max_words)
+
 
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 def render_offnt2(
@@ -4421,6 +4620,7 @@ def render_offnt2(
         text = appended
     return text
 
+
 # --- centralized from seasonalweather/broadcast/offnt2.py ---
 __all__ = [
     "Offnt2Product",
@@ -4434,171 +4634,186 @@ _SKY_SPOKEN: Dict[str, str] = {
     # ------------------------------------------------------------------
     # Sky condition only
     # ------------------------------------------------------------------
-    "CLOUDY":   "cloudy",
-    "MOCLDY":   "mostly cloudy",
-    "PTCLDY":   "partly cloudy",
-    "FAIR":     "fair",
-    "CLEAR":    "clear",
-    "SUNNY":    "sunny",
-    "MOSUNNY":  "mostly sunny",
-    "PTSUNNY":  "partly sunny",
+    "CLOUDY": "cloudy",
+    "MOCLDY": "mostly cloudy",
+    "PTCLDY": "partly cloudy",
+    "FAIR": "fair",
+    "CLEAR": "clear",
+    "SUNNY": "sunny",
+    "MOSUNNY": "mostly sunny",
+    "PTSUNNY": "partly sunny",
     "OVERCAST": "overcast",
-
     # ------------------------------------------------------------------
     # Obscurations / visibility phenomena
     # ------------------------------------------------------------------
-    "FOG":          "fog",
-    "FZFOG":        "freezing fog",
-    "FOG/MIST":     "fog",                    # api.weather.gov composite
-    "FREEZINGFOG":  "freezing fog",           # ASOS space-stripped form
-    "MIST":         "mist",
-    "HAZE":         "haze",
-    "SMOKE":        "smoke",
-    "DUST":         "dust",
-    "BLDU":         "blowing dust",
-    "BLDS":         "blowing dust",
-    "BLGSNO":       "blowing snow",
-    "BLGSNO+":      "heavy blowing snow",
-
+    "FOG": "fog",
+    "FZFOG": "freezing fog",
+    "FOG/MIST": "fog",  # api.weather.gov composite
+    "FREEZINGFOG": "freezing fog",  # ASOS space-stripped form
+    "MIST": "mist",
+    "HAZE": "haze",
+    "SMOKE": "smoke",
+    "DUST": "dust",
+    "BLDU": "blowing dust",
+    "BLDS": "blowing dust",
+    "BLGSNO": "blowing snow",
+    "BLGSNO+": "heavy blowing snow",
     # ------------------------------------------------------------------
     # Rain
     # RWR spaced form | concatenated ASOS-path form | api.weather.gov form
     # ------------------------------------------------------------------
-    "RAIN":             "rain",
-    "LGT RAIN":         "light rain",
-    "HVY RAIN":         "heavy rain",
-    "LGTRAIN":          "light rain",          # space-stripped RWR
-    "HVYRAIN":          "heavy rain",          # space-stripped RWR
-    "LIGHTRAIN":        "light rain",          # api.weather.gov
-    "HEAVYRAIN":        "heavy rain",          # api.weather.gov
-    "RAIN SHWRS":       "rain showers",
-    "RAINSHWRS":        "rain showers",
-    "RAINSHOWERS":      "rain showers",
-    "LGT RAIN SHWRS":   "light rain showers",
-    "HVY RAIN SHWRS":   "heavy rain showers",
+    "RAIN": "rain",
+    "LGT RAIN": "light rain",
+    "HVY RAIN": "heavy rain",
+    "LGTRAIN": "light rain",  # space-stripped RWR
+    "HVYRAIN": "heavy rain",  # space-stripped RWR
+    "LIGHTRAIN": "light rain",  # api.weather.gov
+    "HEAVYRAIN": "heavy rain",  # api.weather.gov
+    "RAIN SHWRS": "rain showers",
+    "RAINSHWRS": "rain showers",
+    "RAINSHOWERS": "rain showers",
+    "LGT RAIN SHWRS": "light rain showers",
+    "HVY RAIN SHWRS": "heavy rain showers",
     "LIGHTRAINSHOWERS": "light rain showers",  # api.weather.gov
     "HEAVYRAINSHOWERS": "heavy rain showers",  # api.weather.gov
-
     # ------------------------------------------------------------------
     # Drizzle
     # ------------------------------------------------------------------
-    "DRZL":                 "drizzle",
-    "DRIZZLE":              "drizzle",
-    "LGT DRZL":             "light drizzle",
-    "HVY DRZL":             "heavy drizzle",
-    "LGTDRZL":              "light drizzle",
-    "HVYDRZL":              "heavy drizzle",
-    "LIGHTDRIZZLE":         "light drizzle",
-    "HEAVYDRIZZLE":         "heavy drizzle",
-
+    "DRZL": "drizzle",
+    "DRIZZLE": "drizzle",
+    "LGT DRZL": "light drizzle",
+    "HVY DRZL": "heavy drizzle",
+    "LGTDRZL": "light drizzle",
+    "HVYDRZL": "heavy drizzle",
+    "LIGHTDRIZZLE": "light drizzle",
+    "HEAVYDRIZZLE": "heavy drizzle",
     # ------------------------------------------------------------------
     # Freezing rain
     # ------------------------------------------------------------------
-    "FZRAIN":               "freezing rain",
-    "LGT FZRN":             "light freezing rain",
-    "HVY FZRN":             "heavy freezing rain",
-    "LGTFZRN":              "light freezing rain",
-    "HVYFZRN":              "heavy freezing rain",
-    "LIGHTFREEZINGRAIN":    "light freezing rain",
-    "HEAVYFREEZINGRAIN":    "heavy freezing rain",
-
+    "FZRAIN": "freezing rain",
+    "LGT FZRN": "light freezing rain",
+    "HVY FZRN": "heavy freezing rain",
+    "LGTFZRN": "light freezing rain",
+    "HVYFZRN": "heavy freezing rain",
+    "LIGHTFREEZINGRAIN": "light freezing rain",
+    "HEAVYFREEZINGRAIN": "heavy freezing rain",
     # ------------------------------------------------------------------
     # Freezing drizzle
     # ------------------------------------------------------------------
-    "FZDRZL":               "freezing drizzle",
-    "LGT FZDRZL":           "light freezing drizzle",
-    "HVY FZDRZL":           "heavy freezing drizzle",
-    "LGTFZDRZL":            "light freezing drizzle",
-    "HVYFZDRZL":            "heavy freezing drizzle",
+    "FZDRZL": "freezing drizzle",
+    "LGT FZDRZL": "light freezing drizzle",
+    "HVY FZDRZL": "heavy freezing drizzle",
+    "LGTFZDRZL": "light freezing drizzle",
+    "HVYFZDRZL": "heavy freezing drizzle",
     "LIGHTFREEZINGDRIZZLE": "light freezing drizzle",
     "HEAVYFREEZINGDRIZZLE": "heavy freezing drizzle",
-
     # ------------------------------------------------------------------
     # Snow
     # ------------------------------------------------------------------
-    "SNOW":             "snow",
-    "LGT SNOW":         "light snow",
-    "HVY SNOW":         "heavy snow",
-    "LGTSNOW":          "light snow",
-    "HVYSNOW":          "heavy snow",
-    "LIGHTSNOW":        "light snow",
-    "HEAVYSNOW":        "heavy snow",
-    "FLRIES":           "snow flurries",
-    "FLURRIES":         "snow flurries",
-    "SNOW SHWRS":       "snow showers",
-    "SNOWSHWRS":        "snow showers",
-    "SNOWSHOWERS":      "snow showers",
-    "LGT SNOW SHWRS":   "light snow showers",
-    "HVY SNOW SHWRS":   "heavy snow showers",
+    "SNOW": "snow",
+    "LGT SNOW": "light snow",
+    "HVY SNOW": "heavy snow",
+    "LGTSNOW": "light snow",
+    "HVYSNOW": "heavy snow",
+    "LIGHTSNOW": "light snow",
+    "HEAVYSNOW": "heavy snow",
+    "FLRIES": "snow flurries",
+    "FLURRIES": "snow flurries",
+    "SNOW SHWRS": "snow showers",
+    "SNOWSHWRS": "snow showers",
+    "SNOWSHOWERS": "snow showers",
+    "LGT SNOW SHWRS": "light snow showers",
+    "HVY SNOW SHWRS": "heavy snow showers",
     "LIGHTSNOWSHOWERS": "light snow showers",  # api.weather.gov
-    "LIGHTSNOWSHOWER":  "light snow showers",  # api.weather.gov variant
+    "LIGHTSNOWSHOWER": "light snow showers",  # api.weather.gov variant
     "HEAVYSNOWSHOWERS": "heavy snow showers",
-    "BLIZZD":           "blizzard conditions",
-    "BLGSNO":           "blowing snow",        # duplicate handled; last wins
-
+    "BLIZZD": "blizzard conditions",
+    "BLGSNO": "blowing snow",  # duplicate handled; last wins
     # ------------------------------------------------------------------
     # Sleet / ice pellets
     # ------------------------------------------------------------------
-    "SLEET":            "sleet",
-    "LGT SLEET":        "light sleet",
-    "HVY SLEET":        "heavy sleet",
-    "LGTSLEET":         "light sleet",
-    "HVYSLEET":         "heavy sleet",
-    "LIGHTSLEET":       "light sleet",
-    "HEAVYSLEET":       "heavy sleet",
-    "ICEGRPL":          "ice and snow pellets",
-    "ICEPELLETS":       "ice pellets",
+    "SLEET": "sleet",
+    "LGT SLEET": "light sleet",
+    "HVY SLEET": "heavy sleet",
+    "LGTSLEET": "light sleet",
+    "HVYSLEET": "heavy sleet",
+    "LIGHTSLEET": "light sleet",
+    "HEAVYSLEET": "heavy sleet",
+    "ICEGRPL": "ice and snow pellets",
+    "ICEPELLETS": "ice pellets",
     "LIGHTICEANDSNOWPELLETS": "light ice and snow pellets",
-    "LIGHTICE":         "light ice pellets",
-    "HEAVYICE":         "heavy ice pellets",
-
+    "LIGHTICE": "light ice pellets",
+    "HEAVYICE": "heavy ice pellets",
     # ------------------------------------------------------------------
     # Mixed precipitation
     # ------------------------------------------------------------------
-    "RAINANDSNOW":      "rain and snow",
-    "SNOWANDRAIN":      "snow and rain",
-    "WINTRY MIX":       "wintry mix",
-    "WINTRYMIX":        "wintry mix",
-
+    "RAINANDSNOW": "rain and snow",
+    "SNOWANDRAIN": "snow and rain",
+    "WINTRY MIX": "wintry mix",
+    "WINTRYMIX": "wintry mix",
     # ------------------------------------------------------------------
     # Thunderstorms
     # ------------------------------------------------------------------
-    "TSTRM":            "thunderstorms",
-    "TSTMS":            "thunderstorms",
-    "TSRAIN":           "thunderstorms and rain",
-    "THUNDERSTORM":     "thunderstorm",
-    "THUNDERSTORMS":    "thunderstorms",
+    "TSTRM": "thunderstorms",
+    "TSTMS": "thunderstorms",
+    "TSRAIN": "thunderstorms and rain",
+    "THUNDERSTORM": "thunderstorm",
+    "THUNDERSTORMS": "thunderstorms",
     "LIGHTTHUNDERSTORMANDHEAVYRAIN": "thunderstorm with heavy rain",
-    "LIGHTTHUNDERSTORMANDRAIN":      "thunderstorm with rain",
-    "HEAVYTHUNDERSTORMANDRAIN":      "severe thunderstorm with rain",
-    "THUNDERSTORMWITHRAIN":          "thunderstorm with rain",
-    "THUNDERSTORMWITHHEAVYRAIN":     "thunderstorm with heavy rain",
-    "THUNDERSTORMWITHLIGHTRAIN":     "thunderstorm with light rain",
+    "LIGHTTHUNDERSTORMANDRAIN": "thunderstorm with rain",
+    "HEAVYTHUNDERSTORMANDRAIN": "severe thunderstorm with rain",
+    "THUNDERSTORMWITHRAIN": "thunderstorm with rain",
+    "THUNDERSTORMWITHHEAVYRAIN": "thunderstorm with heavy rain",
+    "THUNDERSTORMWITHLIGHTRAIN": "thunderstorm with light rain",
 }
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 _COMPASS_DIRS = [
-    "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
-    "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
+    "N",
+    "NNE",
+    "NE",
+    "ENE",
+    "E",
+    "ESE",
+    "SE",
+    "SSE",
+    "S",
+    "SSW",
+    "SW",
+    "WSW",
+    "W",
+    "WNW",
+    "NW",
+    "NNW",
 ]
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 _COMPASS_SPOKEN: Dict[str, str] = {
-    "N":   "north",          "NNE": "north-northeast",
-    "NE":  "northeast",      "ENE": "east-northeast",
-    "E":   "east",           "ESE": "east-southeast",
-    "SE":  "southeast",      "SSE": "south-southeast",
-    "S":   "south",          "SSW": "south-southwest",
-    "SW":  "southwest",      "WSW": "west-southwest",
-    "W":   "west",           "WNW": "west-northwest",
-    "NW":  "northwest",      "NNW": "north-northwest",
+    "N": "north",
+    "NNE": "north-northeast",
+    "NE": "northeast",
+    "ENE": "east-northeast",
+    "E": "east",
+    "ESE": "east-southeast",
+    "SE": "southeast",
+    "SSE": "south-southeast",
+    "S": "south",
+    "SSW": "south-southwest",
+    "SW": "southwest",
+    "WSW": "west-southwest",
+    "W": "west",
+    "WNW": "west-northwest",
+    "NW": "northwest",
+    "NNW": "north-northwest",
 }
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _degrees_to_compass(degrees: float) -> str:
     """Convert wind direction in degrees to 16-point compass abbreviation."""
     idx = round(float(degrees) / 22.5) % 16
     return _COMPASS_DIRS[idx]
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 _TREND_SPOKEN: Dict[str, str] = {
@@ -4609,104 +4824,109 @@ _TREND_SPOKEN: Dict[str, str] = {
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 _SECTION_SPOKEN: Dict[str, Optional[str]] = {
-    "WASHINGTON METRO":                "the Washington metro area",
-    "BALTIMORE METRO":                 "the Baltimore metro area",
-    "MARYLAND EASTERN SHORE":          "the Maryland Eastern Shore",
-    "SOUTHERN MARYLAND":               "southern Maryland",
-    "NORTH CENTRAL MARYLAND":          "north central Maryland",
-    "WESTERN MARYLAND":                "western Maryland",
-    "SHENANDOAH VALLEY":               "the Shenandoah Valley",
+    "WASHINGTON METRO": "the Washington metro area",
+    "BALTIMORE METRO": "the Baltimore metro area",
+    "MARYLAND EASTERN SHORE": "the Maryland Eastern Shore",
+    "SOUTHERN MARYLAND": "southern Maryland",
+    "NORTH CENTRAL MARYLAND": "north central Maryland",
+    "WESTERN MARYLAND": "western Maryland",
+    "SHENANDOAH VALLEY": "the Shenandoah Valley",
     "EASTERN WEST VIRGINIA PANHANDLE": "eastern West Virginia",
-    "CENTRAL FOOTHILLS":               "the central foothills",
-    "NORTH AND CENTRAL PIEDMONT":      "the north and central Piedmont",
-    "OTHER REGIONAL OBSERVATIONS":     None,
+    "CENTRAL FOOTHILLS": "the central foothills",
+    "NORTH AND CENTRAL PIEDMONT": "the north and central Piedmont",
+    "OTHER REGIONAL OBSERVATIONS": None,
 }
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 _DEFAULT_STATION_NAMES: Dict[str, str] = {
-    "WASHINGTON NAT":   "Reagan National Airport",
-    "DULLES":           "Dulles International Airport",
-    "ANDREWS AFB":      "Joint Base Andrews",
-    "FT BELVOIR":       "Fort Belvoir",
-    "QUANTICO":         "Quantico",
-    "COLLEGE PARK":     "College Park Airport",
-    "LEESBURG":         "Leesburg",
-    "MANASSAS":         "Manassas Airport",
-    "GAITHERSBURG":     "Gaithersburg",
-    "BWI AIRPORT":      "Baltimore-Washington International Airport",
-    "BALT INNER HAR":   "Baltimore Inner Harbor",
-    "MARTIN STATE":     "Martin State Airport",
-    "ANNAPOLIS":        "Annapolis",
-    "FORT MEADE":       "Fort Meade",
-    "OCEAN CITY":       "Ocean City",
-    "SALISBURY":        "Salisbury",
-    "CAMBRIDGE":        "Cambridge",
-    "EASTON":           "Easton",
-    "PATUXENT RIVER":   "Patuxent River Naval Air Station",
-    "ST INIGOES":       "Saint Inigoes",
-    "FREDERICK":        "Frederick",
-    "HAGERSTOWN APT":   "Hagerstown Regional Airport",
-    "WESTMINSTER":      "Westminster",
-    "OAKLAND":          "Oakland",
-    "CUMBERLAND":       "Cumberland",
-    "WINCHESTER":       "Winchester",
-    "NEW MARKET":       "New Market",
-    "STAUNTON":         "Staunton",
-    "WAYNESBORO":       "Waynesboro",
-    "MARTINSBURG":      "Martinsburg",
-    "PETERSBURG":       "Petersburg West Virginia",
-    "CHARLOTTESVILLE":  "Charlottesville",
-    "CULPEPER":         "Culpeper",
-    "ORANGE":           "Orange",
-    "GORDONSVILLE":     "Gordonsville",
-    "WARRENTON":        "Warrenton",
-    "FREDERICKSBURG":   "Fredericksburg",
-    "FREDERICKSBG":     "Fredericksburg",
-    "NEW YORK CITY":    "New York City",
-    "PHILADELPHIA":     "Philadelphia",
-    "PITTSBURGH":       "Pittsburgh",
-    "ROANOKE":          "Roanoke",
-    "RICHMOND":         "Richmond",
-    "RALEIGH":          "Raleigh",
-    "CHARLOTTSVILL":    "Charlottesville",
+    "WASHINGTON NAT": "Reagan National Airport",
+    "DULLES": "Dulles International Airport",
+    "ANDREWS AFB": "Joint Base Andrews",
+    "FT BELVOIR": "Fort Belvoir",
+    "QUANTICO": "Quantico",
+    "COLLEGE PARK": "College Park Airport",
+    "LEESBURG": "Leesburg",
+    "MANASSAS": "Manassas Airport",
+    "GAITHERSBURG": "Gaithersburg",
+    "BWI AIRPORT": "Baltimore-Washington International Airport",
+    "BALT INNER HAR": "Baltimore Inner Harbor",
+    "MARTIN STATE": "Martin State Airport",
+    "ANNAPOLIS": "Annapolis",
+    "FORT MEADE": "Fort Meade",
+    "OCEAN CITY": "Ocean City",
+    "SALISBURY": "Salisbury",
+    "CAMBRIDGE": "Cambridge",
+    "EASTON": "Easton",
+    "PATUXENT RIVER": "Patuxent River Naval Air Station",
+    "ST INIGOES": "Saint Inigoes",
+    "FREDERICK": "Frederick",
+    "HAGERSTOWN APT": "Hagerstown Regional Airport",
+    "WESTMINSTER": "Westminster",
+    "OAKLAND": "Oakland",
+    "CUMBERLAND": "Cumberland",
+    "WINCHESTER": "Winchester",
+    "NEW MARKET": "New Market",
+    "STAUNTON": "Staunton",
+    "WAYNESBORO": "Waynesboro",
+    "MARTINSBURG": "Martinsburg",
+    "PETERSBURG": "Petersburg West Virginia",
+    "CHARLOTTESVILLE": "Charlottesville",
+    "CULPEPER": "Culpeper",
+    "ORANGE": "Orange",
+    "GORDONSVILLE": "Gordonsville",
+    "WARRENTON": "Warrenton",
+    "FREDERICKSBURG": "Fredericksburg",
+    "FREDERICKSBG": "Fredericksburg",
+    "NEW YORK CITY": "New York City",
+    "PHILADELPHIA": "Philadelphia",
+    "PITTSBURGH": "Pittsburgh",
+    "ROANOKE": "Roanoke",
+    "RICHMOND": "Richmond",
+    "RALEIGH": "Raleigh",
+    "CHARLOTTSVILL": "Charlottesville",
 }
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 @dataclass
 class RwrStation:
-    name: str                         # cleaned, spoken-ready name
-    name_raw: str                     # original from product (for anchor matching)
-    sky_raw: str                      # raw sky code (e.g. "MOCLDY")
+    name: str  # cleaned, spoken-ready name
+    name_raw: str  # original from product (for anchor matching)
+    sky_raw: str  # raw sky code (e.g. "MOCLDY")
     temp_f: Optional[int]
     dewpoint_f: Optional[int]
     rh: Optional[int]
-    wind_raw: str                     # raw wind field (e.g. "S7", "NW15G26", "CALM")
-    pres_raw: str                     # raw pressure+trend (e.g. "29.95R")
+    wind_raw: str  # raw wind field (e.g. "S7", "NW15G26", "CALM")
+    pres_raw: str  # raw pressure+trend (e.g. "29.95R")
     remarks: str
     is_nws: bool = True
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 @dataclass
 class RwrSection:
-    title: str                        # e.g. "WASHINGTON METRO"
-    zone_codes: List[str]             # parsed from routing line
+    title: str  # e.g. "WASHINGTON METRO"
+    zone_codes: List[str]  # parsed from routing line
     stations: List[RwrStation]
     is_marine: bool = False
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 @dataclass
 class RwrMarineStation:
     """One station row from the RWR MARINE OBSERVATIONS section."""
-    name: str               # spoken-ready name (from name_map or title-cased raw)
-    name_raw: str           # upper-case original from product, e.g. "THOMAS PT LIGHT"
-    obs_time_utc: Optional[str]   # HHMM UTC string, e.g. "1800"
+
+    name: str  # spoken-ready name (from name_map or title-cased raw)
+    name_raw: str  # upper-case original from product, e.g. "THOMAS PT LIGHT"
+    obs_time_utc: Optional[str]  # HHMM UTC string, e.g. "1800"
     air_temp_f: Optional[int]
     sea_temp_f: Optional[int]
-    wind_dir_deg: Optional[int]   # degrees true (0-359)
+    wind_dir_deg: Optional[int]  # degrees true (0-359)
     wind_spd_kt: Optional[int]
     wind_gust_kt: Optional[int]
     pres_mb: Optional[float]
     pres_trend: Optional[str]
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 @dataclass
@@ -4717,11 +4937,12 @@ class RwrProduct:
     sections: List[RwrSection]
     marine_stations: List[RwrMarineStation] = field(default_factory=list)
 
+
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 _RWR_TIME_RE = re.compile(
-    r'\b(\d{3,4})\s+(AM|PM)\s+([A-Z]{2,4})\s+'
-    r'(?:MON|TUE|WED|THU|FRI|SAT|SUN)\s+'
-    r'([A-Z]{3})\s+(\d{1,2})\s+(\d{4})'
+    r"\b(\d{3,4})\s+(AM|PM)\s+([A-Z]{2,4})\s+"
+    r"(?:MON|TUE|WED|THU|FRI|SAT|SUN)\s+"
+    r"([A-Z]{3})\s+(\d{1,2})\s+(\d{4})"
 )
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
@@ -4738,9 +4959,20 @@ _TZ_SPOKEN: Dict[str, str] = {
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 _MONTH_MAP: Dict[str, int] = {
-    "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
-    "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12,
+    "JAN": 1,
+    "FEB": 2,
+    "MAR": 3,
+    "APR": 4,
+    "MAY": 5,
+    "JUN": 6,
+    "JUL": 7,
+    "AUG": 8,
+    "SEP": 9,
+    "OCT": 10,
+    "NOV": 11,
+    "DEC": 12,
 }
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _parse_rwr_time(text: str) -> Tuple[Optional[str], Optional[dt.datetime]]:
@@ -4753,8 +4985,12 @@ def _parse_rwr_time(text: str) -> Tuple[Optional[str], Optional[dt.datetime]]:
     if not m:
         return None, None
     hm_raw, ampm, tz_abbr, mon_str, day_str, year_str = (
-        m.group(1), m.group(2), m.group(3),
-        m.group(4), m.group(5), m.group(6),
+        m.group(1),
+        m.group(2),
+        m.group(3),
+        m.group(4),
+        m.group(5),
+        m.group(6),
     )
     # Parse hour/minute
     if len(hm_raw) == 3:
@@ -4774,8 +5010,9 @@ def _parse_rwr_time(text: str) -> Tuple[Optional[str], Optional[dt.datetime]]:
         if ampm == "AM" and h == 12:
             h24 = 0
         # Approximate UTC (EDT = UTC-4, EST = UTC-5)
-        tz_offset_h = {"EDT": -4, "EST": -5, "CDT": -5, "CST": -6,
-                       "MDT": -6, "MST": -7, "PDT": -7, "PST": -8}.get(tz_abbr, 0)
+        tz_offset_h = {"EDT": -4, "EST": -5, "CDT": -5, "CST": -6, "MDT": -6, "MST": -7, "PDT": -7, "PST": -8}.get(
+            tz_abbr, 0
+        )
         naive = dt.datetime(year, month, day, h24, int(mins))
         utc_approx = naive - dt.timedelta(hours=tz_offset_h)
         aware = utc_approx.replace(tzinfo=dt.timezone.utc)
@@ -4783,25 +5020,25 @@ def _parse_rwr_time(text: str) -> Tuple[Optional[str], Optional[dt.datetime]]:
     except Exception:
         return spoken, None
 
-# --- centralized from seasonalweather/broadcast/rwr.py ---
-_RWR_ROUTING_RE = re.compile(r'^[A-Z]{2}[Z0-9]\d{2,3}[>A-Z0-9-]+-\d{6}-\s*$')
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
-_RWR_CITY_HEADER_RE = re.compile(r'^CITY\s+SKY/WX')
+_RWR_ROUTING_RE = re.compile(r"^[A-Z]{2}[Z0-9]\d{2,3}[>A-Z0-9-]+-\d{6}-\s*$")
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
-_RWR_DATA_SKIP_RE = re.compile(
-    r'^(?:\$\$|={3,}|Note:|TC=|\*\s*=|STATION/POSITION|AIR SEA)'
-)
+_RWR_CITY_HEADER_RE = re.compile(r"^CITY\s+SKY/WX")
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
-_MARINE_WIND_RE = re.compile(r'\b(\d{3})/\s*(\d{1,3})/\s*(\d{1,3})\b')
+_RWR_DATA_SKIP_RE = re.compile(r"^(?:\$\$|={3,}|Note:|TC=|\*\s*=|STATION/POSITION|AIR SEA)")
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
-_MARINE_PRES_RE = re.compile(r'(\d{4}\.\d)([RFS]?)')
+_MARINE_WIND_RE = re.compile(r"\b(\d{3})/\s*(\d{1,3})/\s*(\d{1,3})\b")
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
-_MARINE_TIME_RE = re.compile(r'\b(\d{4})\b')
+_MARINE_PRES_RE = re.compile(r"(\d{4}\.\d)([RFS]?)")
+
+# --- centralized from seasonalweather/broadcast/rwr.py ---
+_MARINE_TIME_RE = re.compile(r"\b(\d{4})\b")
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _find_cols(header: str) -> Dict[str, int]:
@@ -4816,6 +5053,7 @@ def _find_cols(header: str) -> Dict[str, int]:
             cols[name] = idx
     return cols
 
+
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _slice_col(row: str, cols: Dict[str, int], key: str, next_key: str) -> str:
     start = cols.get(key, -1)
@@ -4826,6 +5064,7 @@ def _slice_col(row: str, cols: Dict[str, int], key: str, next_key: str) -> str:
     if end is None:
         end = len(row)
     return row[start:end].strip()
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _parse_rwr_wind(s: str) -> Tuple[Optional[str], Optional[int], Optional[int]]:
@@ -4838,23 +5077,25 @@ def _parse_rwr_wind(s: str) -> Tuple[Optional[str], Optional[int], Optional[int]
         return None, None, None
     if s == "CALM":
         return None, 0, None
-    m = re.match(r'^VRB(\d+)$', s)
+    m = re.match(r"^VRB(\d+)$", s)
     if m:
         return "VRB", int(m.group(1)), None
-    m = re.match(r'^([NSEW]{1,3})(\d+)(?:G(\d+))?$', s)
+    m = re.match(r"^([NSEW]{1,3})(\d+)(?:G(\d+))?$", s)
     if m:
         gust = int(m.group(3)) if m.group(3) else None
         return m.group(1), int(m.group(2)), gust
     return None, None, None
 
+
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _parse_rwr_pressure(s: str) -> Tuple[Optional[float], Optional[str]]:
     """Returns (pressure_inhg, trend_char 'R'/'F'/'S'/None)."""
     s = (s or "").strip().upper()
-    m = re.match(r'^(\d{2}\.\d{2})([RFS]?)', s)
+    m = re.match(r"^(\d{2}\.\d{2})([RFS]?)", s)
     if m:
         return float(m.group(1)), (m.group(2) or None)
     return None, None
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _parse_int(s: str) -> Optional[int]:
@@ -4865,6 +5106,7 @@ def _parse_int(s: str) -> Optional[int]:
         return int(s)
     except ValueError:
         return None
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _clean_station_name(raw: str, name_map: Dict[str, str]) -> Tuple[str, str, bool]:
@@ -4882,6 +5124,7 @@ def _clean_station_name(raw: str, name_map: Dict[str, str]) -> Tuple[str, str, b
         # Title-case the abbreviation as-is (e.g. "FORT MEADE" -> "Fort Meade")
         spoken = raw_upper.title()
     return spoken, raw_upper, is_nws
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _parse_data_row(
@@ -4919,16 +5162,16 @@ def _parse_data_row(
     remarks = ""
     wind_end_in_tail = len(tail)
 
-    pres_m = re.search(r'(\d{2}\.\d{2}[RFS]?)', tail)
+    pres_m = re.search(r"(\d{2}\.\d{2}[RFS]?)", tail)
     if pres_m:
         pres_raw = pres_m.group(0)
         wind_end_in_tail = pres_m.start()
-        remarks = tail[pres_m.end():].strip()
+        remarks = tail[pres_m.end() :].strip()
 
     wind_raw = tail[:wind_end_in_tail].strip()
 
     # Skip if name looks like a section header (no numeric data present)
-    if re.match(r'^[A-Z\s]{15,}$', raw_name) and not pres_raw and not temp_str:
+    if re.match(r"^[A-Z\s]{15,}$", raw_name) and not pres_raw and not temp_str:
         return None
 
     spoken_name, raw_upper, is_nws = _clean_station_name(raw_name, name_map)
@@ -4948,6 +5191,7 @@ def _parse_data_row(
         remarks=remarks,
         is_nws=is_nws,
     )
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _parse_marine_data_row(
@@ -4973,8 +5217,7 @@ def _parse_marine_data_row(
     if not stripped or stripped == "$$":
         return None
     # Skip the 3-line inner header block
-    if (stripped.startswith("STATION") or stripped.startswith("AIR ")
-            or stripped.startswith("(UTC")):
+    if stripped.startswith("STATION") or stripped.startswith("AIR ") or stripped.startswith("(UTC"):
         return None
 
     # Wind field is the reliable anchor: "DDD/ SS/ GG"
@@ -4983,7 +5226,7 @@ def _parse_marine_data_row(
         return None
 
     wind_dir_deg = int(wind_m.group(1))
-    wind_spd_kt  = int(wind_m.group(2))
+    wind_spd_kt = int(wind_m.group(2))
     wind_gust_kt = int(wind_m.group(3))
 
     # Station name: fixed 16-char field at start of line
@@ -4998,16 +5241,16 @@ def _parse_marine_data_row(
 
     # Temperatures: any 2-3 digit integers between end-of-time and start-of-wind
     time_end_in_line = (16 + time_m.end()) if time_m else 21
-    temp_region = line[time_end_in_line:wind_m.start()]
-    temp_nums = re.findall(r'\d{2,3}', temp_region)
+    temp_region = line[time_end_in_line : wind_m.start()]
+    temp_nums = re.findall(r"\d{2,3}", temp_region)
     air_temp_f: Optional[int] = int(temp_nums[0]) if len(temp_nums) >= 1 else None
     sea_temp_f: Optional[int] = int(temp_nums[1]) if len(temp_nums) >= 2 else None
 
     # Pressure: after wind field; N/A is silently absent
-    after_wind = line[wind_m.end():]
+    after_wind = line[wind_m.end() :]
     pres_m = _MARINE_PRES_RE.search(after_wind)
-    pres_mb:    Optional[float] = float(pres_m.group(1)) if pres_m else None
-    pres_trend: Optional[str]  = (pres_m.group(2) or None) if pres_m else None
+    pres_mb: Optional[float] = float(pres_m.group(1)) if pres_m else None
+    pres_trend: Optional[str] = (pres_m.group(2) or None) if pres_m else None
 
     spoken = name_map.get(name_raw) or name_raw.title()
 
@@ -5023,6 +5266,7 @@ def _parse_marine_data_row(
         pres_mb=pres_mb,
         pres_trend=pres_trend,
     )
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _parse_marine_section(
@@ -5047,6 +5291,7 @@ def _parse_marine_section(
         i += 1
     return stations, i
 
+
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def parse_rwr(text: str, name_map: Optional[Dict[str, str]] = None) -> Optional[RwrProduct]:
     """
@@ -5063,7 +5308,7 @@ def parse_rwr(text: str, name_map: Optional[Dict[str, str]] = None) -> Optional[
     # Find issuing office (line after WMO header: "RWRLWX" -> "LWX")
     office = ""
     for ln in lines[:10]:
-        m = re.match(r'^RWR([A-Z]{2,4})\s*$', ln.strip())
+        m = re.match(r"^RWR([A-Z]{2,4})\s*$", ln.strip())
         if m:
             office = m.group(1)
             break
@@ -5078,7 +5323,7 @@ def parse_rwr(text: str, name_map: Optional[Dict[str, str]] = None) -> Optional[
 
         # Detect section routing line
         if _RWR_ROUTING_RE.match(ln.strip()):
-            zone_codes = re.findall(r'[A-Z]{2}[Z0-9]\d{2,3}', ln)
+            zone_codes = re.findall(r"[A-Z]{2}[Z0-9]\d{2,3}", ln)
             i += 1
 
             # Next non-empty line = section title
@@ -5090,7 +5335,7 @@ def parse_rwr(text: str, name_map: Optional[Dict[str, str]] = None) -> Optional[
                 i += 1
 
             # Is this a marine observations section?
-            is_marine = bool(re.search(r'MARINE|BUOY|OFFSHORE', section_title, re.IGNORECASE))
+            is_marine = bool(re.search(r"MARINE|BUOY|OFFSHORE", section_title, re.IGNORECASE))
 
             if is_marine:
                 # Marine sections use a completely different fixed-width format.
@@ -5131,12 +5376,14 @@ def parse_rwr(text: str, name_map: Optional[Dict[str, str]] = None) -> Optional[
                 i += 1
 
             if stations or is_marine:
-                sections.append(RwrSection(
-                    title=section_title,
-                    zone_codes=zone_codes,
-                    stations=stations,
-                    is_marine=is_marine,
-                ))
+                sections.append(
+                    RwrSection(
+                        title=section_title,
+                        zone_codes=zone_codes,
+                        stations=stations,
+                        is_marine=is_marine,
+                    )
+                )
             continue
 
         i += 1
@@ -5151,6 +5398,7 @@ def parse_rwr(text: str, name_map: Optional[Dict[str, str]] = None) -> Optional[
         sections=sections,
         marine_stations=all_marine,
     )
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 class ObsPressureCache:
@@ -5189,13 +5437,9 @@ class ObsPressureCache:
         return dt.datetime.now(tz=dt.timezone.utc).isoformat()
 
     def _prune(self, station_id: str) -> None:
-        cutoff = (
-            dt.datetime.now(tz=dt.timezone.utc) - dt.timedelta(seconds=self._max_secs)
-        ).isoformat()
+        cutoff = (dt.datetime.now(tz=dt.timezone.utc) - dt.timedelta(seconds=self._max_secs)).isoformat()
         if station_id in self._data:
-            self._data[station_id] = [
-                e for e in self._data[station_id] if e.get("ts", "") >= cutoff
-            ]
+            self._data[station_id] = [e for e in self._data[station_id] if e.get("ts", "") >= cutoff]
 
     def update(self, station_id: str, pressure_inhg: float) -> None:
         """Record a new pressure reading for the given station."""
@@ -5232,6 +5476,7 @@ class ObsPressureCache:
         if delta < -self._threshold:
             return "falling"
         return "steady"
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def asos_to_rwr_station(
@@ -5327,6 +5572,7 @@ def asos_to_rwr_station(
         is_nws=True,
     )
 
+
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _sky_spoken(sky_raw: str, sky_text_fallback: str = "") -> str:
     """
@@ -5346,6 +5592,7 @@ def _sky_spoken(sky_raw: str, sky_text_fallback: str = "") -> str:
     if code and code not in ("N/A", ""):
         return code.title()
     return ""
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _format_wind_spoken(wind_raw: str) -> Optional[str]:
@@ -5369,6 +5616,7 @@ def _format_wind_spoken(wind_raw: str) -> Optional[str]:
     if gust and gust > (speed or 0):
         base += f", with gusts to {gust}"
     return base
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def format_station_full(
@@ -5421,6 +5669,7 @@ def format_station_full(
 
     return " ".join(parts)
 
+
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def format_station_compact(station: RwrStation) -> str:
     """
@@ -5436,6 +5685,7 @@ def format_station_compact(station: RwrStation) -> str:
         return f"At {station.name}, {sky}."
     else:
         return f"At {station.name}."
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def build_rwr_obs_text(
@@ -5517,9 +5767,9 @@ def build_rwr_obs_text(
 
         # Collect compact stations for this section (skip anchors already read)
         compact = [
-            st for st in sec.stations
-            if st.name_raw not in anchor_done
-            and st.temp_f is not None  # skip stations with no usable data
+            st
+            for st in sec.stations
+            if st.name_raw not in anchor_done and st.temp_f is not None  # skip stations with no usable data
         ][:max_compact_per_section]
 
         if not compact:
@@ -5542,6 +5792,7 @@ def build_rwr_obs_text(
             spoken_parts.append(format_station_compact(st))
 
     return " ".join(spoken_parts)
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def build_asos_obs_text(
@@ -5604,12 +5855,14 @@ def build_asos_obs_text(
 
     return " ".join(parts)
 
+
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 _MARINE_PRES_TREND_SPOKEN: Dict[str, str] = {
     "R": "rising",
     "F": "falling",
     "S": "steady",
 }
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _format_marine_wind(st: RwrMarineStation) -> Optional[str]:
@@ -5621,11 +5874,9 @@ def _format_marine_wind(st: RwrMarineStation) -> Optional[str]:
     if st.wind_spd_kt == 0:
         return "the wind was calm"
     if st.wind_gust_kt is not None and st.wind_gust_kt > st.wind_spd_kt:
-        return (
-            f"the wind was {compass_spoken} at {st.wind_spd_kt} knots,"
-            f" gusting to {st.wind_gust_kt}"
-        )
+        return f"the wind was {compass_spoken} at {st.wind_spd_kt} knots, gusting to {st.wind_gust_kt}"
     return f"the wind was {compass_spoken} at {st.wind_spd_kt} knots"
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _format_marine_station_full(st: RwrMarineStation) -> str:
@@ -5643,10 +5894,7 @@ def _format_marine_station_full(st: RwrMarineStation) -> str:
 
     # Temperatures — speak both when available, single "temperature" when only one
     if st.air_temp_f is not None and st.sea_temp_f is not None:
-        bits.append(
-            f"The air temperature was {st.air_temp_f}"
-            f" and the water temperature was {st.sea_temp_f}."
-        )
+        bits.append(f"The air temperature was {st.air_temp_f} and the water temperature was {st.sea_temp_f}.")
     elif st.air_temp_f is not None:
         bits.append(f"The temperature was {st.air_temp_f}.")
     elif st.sea_temp_f is not None:
@@ -5662,6 +5910,7 @@ def _format_marine_station_full(st: RwrMarineStation) -> str:
 
     return " ".join(bits)
 
+
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def _format_marine_station_compact(st: RwrMarineStation) -> str:
     """
@@ -5676,10 +5925,7 @@ def _format_marine_station_compact(st: RwrMarineStation) -> str:
         intro = f"At {st.name}."
 
     if st.air_temp_f is not None and st.sea_temp_f is not None:
-        temp = (
-            f"The air temperature was {st.air_temp_f}"
-            f" and the water temperature was {st.sea_temp_f}."
-        )
+        temp = f"The air temperature was {st.air_temp_f} and the water temperature was {st.sea_temp_f}."
     elif st.air_temp_f is not None:
         temp = f"The temperature was {st.air_temp_f}."
     elif st.sea_temp_f is not None:
@@ -5688,6 +5934,7 @@ def _format_marine_station_compact(st: RwrMarineStation) -> str:
         temp = ""
 
     return f"{intro} {temp}".strip() if temp else intro
+
 
 # --- centralized from seasonalweather/broadcast/rwr.py ---
 def build_marine_obs_text(
@@ -5723,18 +5970,20 @@ def build_marine_obs_text(
     for st in stations:
         override = nm.get(st.name_raw)
         if override and override != st.name:
-            resolved.append(RwrMarineStation(
-                name=override,
-                name_raw=st.name_raw,
-                obs_time_utc=st.obs_time_utc,
-                air_temp_f=st.air_temp_f,
-                sea_temp_f=st.sea_temp_f,
-                wind_dir_deg=st.wind_dir_deg,
-                wind_spd_kt=st.wind_spd_kt,
-                wind_gust_kt=st.wind_gust_kt,
-                pres_mb=st.pres_mb,
-                pres_trend=st.pres_trend,
-            ))
+            resolved.append(
+                RwrMarineStation(
+                    name=override,
+                    name_raw=st.name_raw,
+                    obs_time_utc=st.obs_time_utc,
+                    air_temp_f=st.air_temp_f,
+                    sea_temp_f=st.sea_temp_f,
+                    wind_dir_deg=st.wind_dir_deg,
+                    wind_spd_kt=st.wind_spd_kt,
+                    wind_gust_kt=st.wind_gust_kt,
+                    pres_mb=st.pres_mb,
+                    pres_trend=st.pres_trend,
+                )
+            )
         else:
             resolved.append(st)
 
@@ -5766,6 +6015,7 @@ def build_marine_obs_text(
             parts.append(_format_marine_station_compact(st))
 
     return " ".join(parts)
+
 
 # --- public subsystem API ---
 class FormatterSubsystem:
@@ -5905,254 +6155,255 @@ def format_spoken_alert(parsed: ParsedProduct, official_text: str) -> SpokenAler
     """Use the canonical alert formatter without constructing a stateful host."""
     return build_spoken_alert(parsed, official_text)
 
+
 __all__ = [
-    'CapTextRenderer',
-    'FormatterSubsystem',
-    'NwsAlertTextInput',
-    'NwwsProductSegment',
-    'NwwsScriptRenderResult',
-    'ObsPressureCache',
-    'Offnt2Product',
-    'Offnt2ZoneForecast',
-    'PnsDecision',
-    'PnsPolicyConfig',
-    'PnsStateMachine',
-    'PnsSubtypeConfig',
-    'RwrMarineStation',
-    'RwrProduct',
-    'RwrSection',
-    'RwrStation',
-    'STATE_NAME_FULL',
-    'SpokenAlert',
-    '_AMPM_ABBR_RE',
-    '_AMPM_FIX_RE',
-    '_AWIPS_LINE_RE',
-    '_COMPASS_DIRS',
-    '_COMPASS_SPOKEN',
-    '_DEFAULT_STATION_NAMES',
-    '_END_PUNCT_RE',
-    '_EXPECTED_AWIPS',
-    '_EXPECTED_WMO',
-    '_EXPIRY_SUMMARY_AMPM_RE',
-    '_EXPIRY_SUMMARY_TZ_RE',
-    '_ISSUANCE_RE',
-    '_LOCATIONS_INCLUDE_RE',
-    '_MARINE_AREA_HINTS',
-    '_MARINE_PHEN',
-    '_MARINE_PRES_RE',
-    '_MARINE_PRES_TREND_SPOKEN',
-    '_MARINE_TIME_RE',
-    '_MARINE_UGC_RE',
-    '_MARINE_WIND_RE',
-    '_META_SKIP_PREFIXES',
-    '_MONTHS',
-    '_MONTH_MAP',
-    '_NOW_MACHINE_BLOCK_RE',
-    '_NOW_MARKER_RE',
-    '_NOW_STOP_RE',
-    '_NUMBER_RE',
-    '_NWS_HEADER_ISSUED_RE',
-    '_NWS_ISSUED_RE',
-    '_PERIOD_MAP',
-    '_PERIOD_RE',
-    '_PPA_RE',
-    '_PRODUCT_MASTHEAD_RE',
-    '_RWR_CITY_HEADER_RE',
-    '_RWR_DATA_SKIP_RE',
-    '_RWR_ROUTING_RE',
-    '_RWR_TIME_RE',
-    '_SECTION_SPOKEN',
-    '_SEG_ACTION_LABEL_RE',
-    '_SEG_AREA_INTRO_RE',
-    '_SEG_HEADLINE_RE',
-    '_SEG_LOC_RE',
-    '_SEG_MACHINE_BLOCK_START_RE',
-    '_SEG_META_RE',
-    '_SEG_PPA_RE',
-    '_SEG_SCOPE_HEADER_RE',
-    '_SEG_TIMESTAMP_RE',
-    '_SEG_UGC_RE',
-    '_SEG_UNTIL_RE',
-    '_SEG_VTEC_RE',
-    '_SKY_SPOKEN',
-    '_SPACE_RE',
-    '_SPS_INTRO_LEAD_RE',
-    '_STAR_RE',
-    '_STATE_ABBRS',
-    '_STATE_ABBR_BY_FULL',
-    '_STATE_ABBR_RE',
-    '_SYNOPSIS_PREFIX_RE',
-    '_SYNOPSIS_RE',
-    '_TAGS',
-    '_TEST_EVENT_CODES',
-    '_TREND_SPOKEN',
-    '_TZ_ABBR_RE',
-    '_TZ_FIX_RE',
-    '_TZ_NAME_MAP',
-    '_TZ_OFFSETS',
-    '_TZ_SPOKEN',
-    '_UGC_EXPIRY_RE',
-    '_UGC_RE',
-    '_WARNING_RE',
-    '_WATCH_VTEC_RE',
-    '_WCN_AREA_STOP_RE',
-    '_WCN_STATE_COUNT_RE',
-    '_WMO_RE',
-    '_WORD_RE',
-    '__all__',
-    '_aligned_table_rows',
-    '_append_optional',
-    '_append_synopsis',
-    '_append_zone',
-    '_article',
-    '_as_tuple_strings',
-    '_build_script',
-    '_canonical',
-    '_clean_county_area_text',
-    '_clean_line',
-    '_clean_section',
-    '_clean_station_name',
-    '_clean_wcn_area_name',
-    '_collapse_blank_lines',
-    '_configured_zones',
-    '_contains_all',
-    '_contains_any',
-    '_degrees_to_compass',
-    '_ensure_sentence',
-    '_extract_county_area_text',
-    '_extract_synopsis',
-    '_extract_wcn_area_desc',
-    '_extract_wrapped_headline',
-    '_find_body_start',
-    '_find_cols',
-    '_finish_wcn_action_script',
-    '_fix_headline_case',
-    '_fmt_when',
-    '_format_marine_station_compact',
-    '_format_marine_station_full',
-    '_format_marine_wind',
-    '_format_wind_spoken',
-    '_has_marine_ugc',
-    '_has_marine_vtec',
-    '_headline_lines',
-    '_identity',
-    '_is_issuance_line',
-    '_is_routing_line',
-    '_issuance_preamble_indices',
-    '_iter_param_values',
-    '_join_human',
-    '_looks_like_all_caps_prose',
-    '_looks_like_wcn_area_name',
-    '_looks_marine_text',
-    '_match_subtype',
-    '_normalize_expiry_summary_line',
-    '_parse_data_row',
-    '_parse_dt',
-    '_parse_duration_minutes',
-    '_parse_int',
-    '_parse_marine_data_row',
-    '_parse_marine_section',
-    '_parse_rwr_pressure',
-    '_parse_rwr_time',
-    '_parse_rwr_wind',
-    '_parse_vtec_time_utc',
-    '_parse_watch_vtec',
-    '_parse_zones',
-    '_prioritized_zones',
-    '_reason_starts_with_event_terminal_scope',
-    '_rotated_zones',
-    '_routing_sections',
-    '_routing_zones',
-    '_same_codes_from_event',
-    '_same_codes_from_parameters',
-    '_same_jday_to_utc',
-    '_same_synopsis',
-    '_selected_zones',
-    '_sentence',
-    '_sentence_case_all_caps_prose',
-    '_sha1_12',
-    '_sky_spoken',
-    '_slice_col',
-    '_split_nwws_vtec_sections',
-    '_split_spoken_candidate',
-    '_split_wcn_area_line',
-    '_spoken_period_line',
-    '_trim_zone_body',
-    '_unwrap_soft_wrap',
-    '_watch_area_group_phrases',
-    '_watch_area_sentence',
-    '_watch_label_and_remember',
-    '_watch_lifecycle_area_phrase',
-    '_watch_section_script_lines',
-    '_watch_time_phrase',
-    '_watch_vtec_match',
-    '_wcn_action_lines',
-    '_wcn_action_sections',
-    '_wcn_area_match_key',
-    '_wcn_lifecycle_action_lines',
-    '_wcn_new_action_lines',
-    '_within_budget',
-    '_word_count',
-    '_zone_parts',
-    'asos_to_rwr_station',
-    'build_asos_obs_text',
-    'build_ern_relay_script',
-    'build_ipaws_script',
-    'build_marine_obs_text',
-    'build_now_script',
-    'build_nws_full_alert_script',
-    'build_nws_voice_alert_script',
-    'build_nwws_partial_cancel_script',
-    'build_nwws_statement_vtec_action_script',
-    'build_nwws_terminal_cancel_expiry_script',
-    'build_nwws_watch_action_script',
-    'build_nwws_watch_partial_cancel_script',
-    'build_nwws_watch_vtec_script',
-    'build_rwr_obs_text',
-    'build_spoken_alert',
-    'build_spoken_alert_full',
-    'build_statement_vtec_action_script',
-    'build_watch_reminder',
-    'build_warning_vtec_action_script',
-    'cap_area_label',
-    'cap_expiry_summary_line',
-    'cap_full_opening_line',
-    'cap_is_special_weather_statement',
-    'cap_normalize_nws_headline',
-    'cap_nwsheadline',
-    'cap_prefers_statement_update_script',
-    'cap_statement_area_noun',
-    'cap_statement_intro',
-    'cap_uses_sps_preamble',
-    'clean_cap_text',
-    'default_pns_subtypes',
-    'detect_computer_block_signals',
-    'expand_tz_token',
-    'expiry_summary_script',
-    'extract_now_narrative',
-    'extract_nwws_wcn_area_desc',
-    'fix_sps_preamble',
-    'fmt_local_from_utc_iso',
-    'format_spoken_alert',
-    'format_station_compact',
-    'format_station_full',
-    'join_oxford',
-    'log',
-    'match_nwws_wcn_area_same',
-    'nws_header_issued_phrase',
-    'parse_cap_area_by_state',
-    'parse_duration_minutes',
-    'parse_nws_header_issued_dt',
-    'parse_nwws_product_segments',
-    'parse_offnt2_product',
-    'parse_rwr',
-    'parse_ugc_expiry_utc',
-    'pns_text_same_issuance',
-    'policy_from_config',
-    'render_nws_product_script',
-    'render_nwws_product_script',
-    'render_offnt2',
-    'same_jday_to_utc',
-    'sps_preamble',
-    'strip_nws_product_headers',
+    "CapTextRenderer",
+    "FormatterSubsystem",
+    "NwsAlertTextInput",
+    "NwwsProductSegment",
+    "NwwsScriptRenderResult",
+    "ObsPressureCache",
+    "Offnt2Product",
+    "Offnt2ZoneForecast",
+    "PnsDecision",
+    "PnsPolicyConfig",
+    "PnsStateMachine",
+    "PnsSubtypeConfig",
+    "RwrMarineStation",
+    "RwrProduct",
+    "RwrSection",
+    "RwrStation",
+    "STATE_NAME_FULL",
+    "SpokenAlert",
+    "_AMPM_ABBR_RE",
+    "_AMPM_FIX_RE",
+    "_AWIPS_LINE_RE",
+    "_COMPASS_DIRS",
+    "_COMPASS_SPOKEN",
+    "_DEFAULT_STATION_NAMES",
+    "_END_PUNCT_RE",
+    "_EXPECTED_AWIPS",
+    "_EXPECTED_WMO",
+    "_EXPIRY_SUMMARY_AMPM_RE",
+    "_EXPIRY_SUMMARY_TZ_RE",
+    "_ISSUANCE_RE",
+    "_LOCATIONS_INCLUDE_RE",
+    "_MARINE_AREA_HINTS",
+    "_MARINE_PHEN",
+    "_MARINE_PRES_RE",
+    "_MARINE_PRES_TREND_SPOKEN",
+    "_MARINE_TIME_RE",
+    "_MARINE_UGC_RE",
+    "_MARINE_WIND_RE",
+    "_META_SKIP_PREFIXES",
+    "_MONTHS",
+    "_MONTH_MAP",
+    "_NOW_MACHINE_BLOCK_RE",
+    "_NOW_MARKER_RE",
+    "_NOW_STOP_RE",
+    "_NUMBER_RE",
+    "_NWS_HEADER_ISSUED_RE",
+    "_NWS_ISSUED_RE",
+    "_PERIOD_MAP",
+    "_PERIOD_RE",
+    "_PPA_RE",
+    "_PRODUCT_MASTHEAD_RE",
+    "_RWR_CITY_HEADER_RE",
+    "_RWR_DATA_SKIP_RE",
+    "_RWR_ROUTING_RE",
+    "_RWR_TIME_RE",
+    "_SECTION_SPOKEN",
+    "_SEG_ACTION_LABEL_RE",
+    "_SEG_AREA_INTRO_RE",
+    "_SEG_HEADLINE_RE",
+    "_SEG_LOC_RE",
+    "_SEG_MACHINE_BLOCK_START_RE",
+    "_SEG_META_RE",
+    "_SEG_PPA_RE",
+    "_SEG_SCOPE_HEADER_RE",
+    "_SEG_TIMESTAMP_RE",
+    "_SEG_UGC_RE",
+    "_SEG_UNTIL_RE",
+    "_SEG_VTEC_RE",
+    "_SKY_SPOKEN",
+    "_SPACE_RE",
+    "_SPS_INTRO_LEAD_RE",
+    "_STAR_RE",
+    "_STATE_ABBRS",
+    "_STATE_ABBR_BY_FULL",
+    "_STATE_ABBR_RE",
+    "_SYNOPSIS_PREFIX_RE",
+    "_SYNOPSIS_RE",
+    "_TAGS",
+    "_TEST_EVENT_CODES",
+    "_TREND_SPOKEN",
+    "_TZ_ABBR_RE",
+    "_TZ_FIX_RE",
+    "_TZ_NAME_MAP",
+    "_TZ_OFFSETS",
+    "_TZ_SPOKEN",
+    "_UGC_EXPIRY_RE",
+    "_UGC_RE",
+    "_WARNING_RE",
+    "_WATCH_VTEC_RE",
+    "_WCN_AREA_STOP_RE",
+    "_WCN_STATE_COUNT_RE",
+    "_WMO_RE",
+    "_WORD_RE",
+    "__all__",
+    "_aligned_table_rows",
+    "_append_optional",
+    "_append_synopsis",
+    "_append_zone",
+    "_article",
+    "_as_tuple_strings",
+    "_build_script",
+    "_canonical",
+    "_clean_county_area_text",
+    "_clean_line",
+    "_clean_section",
+    "_clean_station_name",
+    "_clean_wcn_area_name",
+    "_collapse_blank_lines",
+    "_configured_zones",
+    "_contains_all",
+    "_contains_any",
+    "_degrees_to_compass",
+    "_ensure_sentence",
+    "_extract_county_area_text",
+    "_extract_synopsis",
+    "_extract_wcn_area_desc",
+    "_extract_wrapped_headline",
+    "_find_body_start",
+    "_find_cols",
+    "_finish_wcn_action_script",
+    "_fix_headline_case",
+    "_fmt_when",
+    "_format_marine_station_compact",
+    "_format_marine_station_full",
+    "_format_marine_wind",
+    "_format_wind_spoken",
+    "_has_marine_ugc",
+    "_has_marine_vtec",
+    "_headline_lines",
+    "_identity",
+    "_is_issuance_line",
+    "_is_routing_line",
+    "_issuance_preamble_indices",
+    "_iter_param_values",
+    "_join_human",
+    "_looks_like_all_caps_prose",
+    "_looks_like_wcn_area_name",
+    "_looks_marine_text",
+    "_match_subtype",
+    "_normalize_expiry_summary_line",
+    "_parse_data_row",
+    "_parse_dt",
+    "_parse_duration_minutes",
+    "_parse_int",
+    "_parse_marine_data_row",
+    "_parse_marine_section",
+    "_parse_rwr_pressure",
+    "_parse_rwr_time",
+    "_parse_rwr_wind",
+    "_parse_vtec_time_utc",
+    "_parse_watch_vtec",
+    "_parse_zones",
+    "_prioritized_zones",
+    "_reason_starts_with_event_terminal_scope",
+    "_rotated_zones",
+    "_routing_sections",
+    "_routing_zones",
+    "_same_codes_from_event",
+    "_same_codes_from_parameters",
+    "_same_jday_to_utc",
+    "_same_synopsis",
+    "_selected_zones",
+    "_sentence",
+    "_sentence_case_all_caps_prose",
+    "_sha1_12",
+    "_sky_spoken",
+    "_slice_col",
+    "_split_nwws_vtec_sections",
+    "_split_spoken_candidate",
+    "_split_wcn_area_line",
+    "_spoken_period_line",
+    "_trim_zone_body",
+    "_unwrap_soft_wrap",
+    "_watch_area_group_phrases",
+    "_watch_area_sentence",
+    "_watch_label_and_remember",
+    "_watch_lifecycle_area_phrase",
+    "_watch_section_script_lines",
+    "_watch_time_phrase",
+    "_watch_vtec_match",
+    "_wcn_action_lines",
+    "_wcn_action_sections",
+    "_wcn_area_match_key",
+    "_wcn_lifecycle_action_lines",
+    "_wcn_new_action_lines",
+    "_within_budget",
+    "_word_count",
+    "_zone_parts",
+    "asos_to_rwr_station",
+    "build_asos_obs_text",
+    "build_ern_relay_script",
+    "build_ipaws_script",
+    "build_marine_obs_text",
+    "build_now_script",
+    "build_nws_full_alert_script",
+    "build_nws_voice_alert_script",
+    "build_nwws_partial_cancel_script",
+    "build_nwws_statement_vtec_action_script",
+    "build_nwws_terminal_cancel_expiry_script",
+    "build_nwws_watch_action_script",
+    "build_nwws_watch_partial_cancel_script",
+    "build_nwws_watch_vtec_script",
+    "build_rwr_obs_text",
+    "build_spoken_alert",
+    "build_spoken_alert_full",
+    "build_statement_vtec_action_script",
+    "build_watch_reminder",
+    "build_warning_vtec_action_script",
+    "cap_area_label",
+    "cap_expiry_summary_line",
+    "cap_full_opening_line",
+    "cap_is_special_weather_statement",
+    "cap_normalize_nws_headline",
+    "cap_nwsheadline",
+    "cap_prefers_statement_update_script",
+    "cap_statement_area_noun",
+    "cap_statement_intro",
+    "cap_uses_sps_preamble",
+    "clean_cap_text",
+    "default_pns_subtypes",
+    "detect_computer_block_signals",
+    "expand_tz_token",
+    "expiry_summary_script",
+    "extract_now_narrative",
+    "extract_nwws_wcn_area_desc",
+    "fix_sps_preamble",
+    "fmt_local_from_utc_iso",
+    "format_spoken_alert",
+    "format_station_compact",
+    "format_station_full",
+    "join_oxford",
+    "log",
+    "match_nwws_wcn_area_same",
+    "nws_header_issued_phrase",
+    "parse_cap_area_by_state",
+    "parse_duration_minutes",
+    "parse_nws_header_issued_dt",
+    "parse_nwws_product_segments",
+    "parse_offnt2_product",
+    "parse_rwr",
+    "parse_ugc_expiry_utc",
+    "pns_text_same_issuance",
+    "policy_from_config",
+    "render_nws_product_script",
+    "render_nwws_product_script",
+    "render_offnt2",
+    "same_jday_to_utc",
+    "sps_preamble",
+    "strip_nws_product_headers",
 ]
