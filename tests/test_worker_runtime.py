@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+import pytest
+
 from seasonalweather.jobs.policies import ExecutorClass, JobType, QueueClass
 from seasonalweather.swwp.codec import decode, encode
 from seasonalweather.swwp.constants import SUBPROTOCOL, ProtocolErrorCategory
@@ -24,7 +26,13 @@ from seasonalweather.swwp.messages import (
 )
 from seasonalweather.swwp.worker import WorkerSession
 from seasonalweather.worker.cli import main as worker_main
-from seasonalweather.worker.handlers import HandlerContext, HandlerRegistry, HandlerResult, _artifact_token
+from seasonalweather.worker.handlers import (
+    HandlerContext,
+    HandlerRegistry,
+    HandlerResult,
+    WorkerHandlerError,
+    _artifact_token,
+)
 from seasonalweather.worker.profiles import (
     WorkerProfile,
     capability_manifest,
@@ -138,7 +146,7 @@ def test_piper_dependency_probe_requires_a_paired_model(monkeypatch, tmp_path: P
     assert profiles._dependency_available(profiles.profile_spec(WorkerProfile.PIPER)) is True
 
 
-def test_reference_handlers_do_not_publish_executable_capabilities() -> None:
+def test_maintenance_handler_publishes_executable_capability() -> None:
     handlers = HandlerRegistry.for_profile(WorkerProfile.MAINTENANCE.value)
     registration = registration_for_profile(
         WorkerProfile.MAINTENANCE,
@@ -148,11 +156,11 @@ def test_reference_handlers_do_not_publish_executable_capabilities() -> None:
     )
 
     record = registration.capability_manifest.records[0]
-    assert handlers.ready is False
-    assert record.implemented is False
-    assert record.total_capacity == 0
-    assert record.accepting_new_jobs is False
-    assert record.reported_available == 0
+    assert handlers.ready is True
+    assert record.implemented is True
+    assert record.total_capacity > 0
+    assert record.accepting_new_jobs is True
+    assert record.reported_available == 1
 
 
 def test_registration_carries_diagnostic_and_capability_compatibility_stamps() -> None:
@@ -253,6 +261,73 @@ def _controller_envelope(payload: Payload, *, message_id: str, worker_id: str) -
         worker_epoch=1,
         payload=payload,
     )
+
+
+def test_maintenance_profile_installs_real_handler_and_counts_descriptor_records() -> None:
+    now = dt.datetime.now(dt.UTC)
+    assignment = JobAssignmentPayload(
+        lease=LeaseRef(job_id="job-1", lease_id="lease-1", attempt_id="attempt-1", attempt=1),
+        deadline_at=now + dt.timedelta(seconds=30),
+        lease_expires_at=now + dt.timedelta(seconds=20),
+        acknowledgment_deadline_at=now + dt.timedelta(seconds=5),
+        job_type=JobType.MAINTENANCE_RECONCILE,
+        queue=QueueClass.MAINTENANCE,
+        executor=ExecutorClass.MAINTENANCE_WORKER,
+        payload_schema_version=1,
+        result_schema_version=1,
+        payload={
+            "target": "station_feed",
+            "descriptor": {
+                "target": "station_feed",
+                "records": [
+                    {"record_ref": "record_one", "needs_change": True},
+                    {"record_ref": "record_two"},
+                ],
+            },
+        },
+        capability_requirements=("maintenance.reconcile.v1",),
+    )
+    registry = HandlerRegistry.for_profile(WorkerProfile.MAINTENANCE)
+    assert registry.ready
+    assert registry.executable_job_types == frozenset({JobType.MAINTENANCE_RECONCILE})
+    result = asyncio.run(
+        registry.execute(
+            assignment,
+            HandlerContext(cancellation=asyncio.Event(), deadline_at=assignment.deadline_at),
+        )
+    )
+    assert result.result == {
+        "target": "station_feed",
+        "inspected_count": 2,
+        "changed_count": 1,
+        "changed_refs": ["record_one"],
+        "continuation_ref": None,
+    }
+
+
+def test_maintenance_handler_rejects_malformed_descriptor() -> None:
+    now = dt.datetime.now(dt.UTC)
+    assignment = JobAssignmentPayload(
+        lease=LeaseRef(job_id="job-1", lease_id="lease-1", attempt_id="attempt-1", attempt=1),
+        deadline_at=now + dt.timedelta(seconds=30),
+        lease_expires_at=now + dt.timedelta(seconds=20),
+        acknowledgment_deadline_at=now + dt.timedelta(seconds=5),
+        job_type=JobType.MAINTENANCE_RECONCILE,
+        queue=QueueClass.MAINTENANCE,
+        executor=ExecutorClass.MAINTENANCE_WORKER,
+        payload_schema_version=1,
+        result_schema_version=1,
+        payload={"target": "station_feed", "descriptor": {"target": "station_feed", "records": "bad"}},
+        capability_requirements=("maintenance.reconcile.v1",),
+    )
+    registry = HandlerRegistry.for_profile(WorkerProfile.MAINTENANCE)
+    with pytest.raises(WorkerHandlerError, match="records exceed configured bounds"):
+        _ = asyncio.run(
+            registry.execute(
+                assignment,
+                HandlerContext(cancellation=asyncio.Event(), deadline_at=assignment.deadline_at),
+            )
+        )
 
 
 def test_runtime_registers_executes_handler_and_emits_typed_result() -> None:

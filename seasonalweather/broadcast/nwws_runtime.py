@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import logging
-from typing import cast
+from typing import Literal, cast
 
 from ..alerts.active import ActiveAlert, _vtec_track_id
 from ..alerts.product import ParsedProduct, parse_product_text
@@ -10,6 +11,7 @@ from ..alerts.vtec import same_codes_for_vtec
 from ..alerts.vtec import toneout_policy as _vtec_toneout_policy
 from ..diagnostics.bindings import NWWS_CODES
 from ..nwws.source import NwwsProductEnvelope
+from .alert_delivery import AlertInterrupt
 from .audio_origination import safe_event_code as _safe_event_code
 from .cap_policy import best_expiry_from_vtec, vtec_matches_configured_toneout_code
 from .formatters import FormatterSubsystem, NwwsScriptRenderResult, parse_nws_header_issued_dt, pns_text_same_issuance
@@ -19,6 +21,7 @@ from .station_feed_runtime import nwws_best_issued_dt as _sf_nwws_best_issued_dt
 from .station_feed_runtime import nwws_event_label as _sf_nwws_event_label
 from .station_feed_runtime import nwws_extract_issuer as _sf_nwws_extract_issuer
 from .station_feed_runtime import nwws_make_headline as _sf_nwws_make_headline
+from .station_feed_runtime import remove_by_vtec_tracks as _sf_remove_by_vtec_tracks
 
 log = logging.getLogger("seasonalweather")
 
@@ -514,7 +517,10 @@ class NwwsRuntime:
             spoken = self._formatters.spoken_alert(parsed, official_text)
 
             sf_issued_dt = _sf_nwws_best_issued_dt(parsed, official_text)
-            sf_event_label = _sf_nwws_event_label(parsed.product_type, vtec_list=vtec, text=official_text)
+            active_vtec = [raw for raw in vtec if _vtec_action(raw) not in {"CAN", "EXP"}]
+            sf_event_label = _sf_nwws_event_label(
+                parsed.product_type, vtec_list=active_vtec if mixed_wcn else vtec, text=official_text
+            )
             sf_area_text = ""
             if in_area_same:
                 try:
@@ -530,10 +536,10 @@ class NwwsRuntime:
                 issuer=_sf_nwws_extract_issuer(official_text, fallback_wfo=parsed.wfo),
             )
 
+            terminal_actions = vtec_actions & {"CAN", "EXP"}
             rendered_terminal_script: NwwsScriptRenderResult | None = None
             try:
                 full_actions = vtec_actions & {"NEW", "UPG", "EXA", "EXB"}
-                terminal_actions = vtec_actions & {"CAN", "EXP"}
                 full_action = _first_vtec_action(full_actions, ("NEW", "UPG", "EXA", "EXB"))
                 terminal_action = _first_vtec_action(terminal_actions, ("CAN", "EXP"))
                 rendered_script = self._formatters.nwws_product_script(
@@ -616,19 +622,233 @@ class NwwsRuntime:
                 tkey = "nwws_full"
             else:
                 tkey = "nwws_update"
-            title = self._np_alert_title(tkey, event=event_label)
-            meta = self._np_meta(
-                title=title,
-                kind="alert",
-                extra={
-                    "sw_alert_source": "nwws",
-                    "sw_alert_mode": ("full" if should_full else "voice"),
-                    "sw_event_code": (_nw_policy.same_code or parsed.product_type or "").strip().upper(),
-                    "sw_event": event_label,
-                    "sw_wfo": (parsed.wfo or "").strip(),
-                    "sw_awips": (parsed.awips_id or "").strip(),
-                },
+
+            def interrupt_meta(template: str, *, event: str, code: str, full: bool) -> dict[str, str]:
+                return self._np_meta(
+                    title=self._np_alert_title(template, event=event),
+                    kind="alert",
+                    extra={
+                        "sw_alert_source": "nwws",
+                        "sw_alert_mode": "full" if full else "voice",
+                        "sw_event_code": code,
+                        "sw_event": event,
+                        "sw_wfo": (parsed.wfo or "").strip(),
+                        "sw_awips": (parsed.awips_id or "").strip(),
+                    },
+                )
+
+            meta = interrupt_meta(
+                tkey,
+                event=event_label,
+                code=(_nw_policy.same_code or parsed.product_type or "").strip().upper(),
+                full=should_full,
             )
+
+            service = getattr(self, "alert_delivery", None)
+            feed_mode = "FULL" if should_full else "VOICE"
+            same_locs = list(in_area_same or [])
+
+            def project_feed(
+                feed_vtec: list[str],
+                expiry: dt.datetime | None,
+                out_wav: str = "",
+                delivery_state: Literal["accepted", "delivered"] = "accepted",
+            ) -> None:
+                _station_feed_note_nwws(
+                    parsed,
+                    mode=feed_mode,
+                    same_locations=same_locs,
+                    out_wav=out_wav,
+                    product_id=pid,
+                    expires_at=expiry,
+                    vtec=feed_vtec,
+                    official_text=official_text,
+                    issued_at=sf_issued_dt,
+                    event_text=sf_event_label if feed_vtec == vtec else None,
+                    headline=sf_headline if feed_vtec == vtec else None,
+                    delivery_state=delivery_state,
+                    area_text=sf_area_text,
+                )
+
+            if service is not None:
+                product_key = hashlib.sha256(official_text.encode()).hexdigest()
+                now = dt.datetime.now(dt.UTC)
+                issued = sf_issued_dt or now
+                if issued.tzinfo is None:
+                    issued = issued.replace(tzinfo=dt.UTC)
+                same_code = _nw_policy.same_code or _safe_event_code(parsed.product_type)
+                active_tracks = [track for raw in active_vtec if (track := _vtec_track_id(raw))]
+
+                if (terminal_reserved if mixed_wcn else full_reserved and not should_full) and terminal_actions:
+                    terminal_vtec = [raw for raw in vtec if _vtec_action(raw) in {"CAN", "EXP"}]
+                    ended_tracks = set(_nw_policy.cancel_tracks).difference(active_tracks)
+                    terminal_code = _nwws_discord_event_code(parsed.product_type, None, terminal_vtec)
+                    terminal_event = _sf_nwws_event_label(
+                        parsed.product_type, vtec_list=terminal_vtec, text=official_text
+                    )
+                    if mixed_wcn and rendered_terminal_script is None:
+                        raise RuntimeError("Mixed WCN terminal script was unavailable")
+                    terminal_expiry = min(issued, now) + dt.timedelta(minutes=2) if sf_issued_dt else now
+                    terminal = ActiveAlert(
+                        id=f"NWWS:terminal:{product_key}",
+                        source="NWWS",
+                        event=terminal_event,
+                        code=terminal_code,
+                        vtec=terminal_vtec,
+                        headline=_sf_nwws_make_headline(terminal_event, issued_dt=sf_issued_dt, issuer=parsed.wfo),
+                        script_text=rendered_terminal_script.script if rendered_terminal_script else spoken.script,
+                        audio_path=None,
+                        expires=terminal_expiry.isoformat(),
+                        issued=issued.isoformat(),
+                        same_locs=same_locs,
+                        cycle_only=False,
+                    )
+                    accepted = service.accept_terminal(
+                        terminal,
+                        AlertInterrupt(
+                            source="nwws-voice-terminal",
+                            key=product_key,
+                            full=False,
+                            meta=interrupt_meta("nwws_end", event=terminal_event, code=terminal_code, full=False),
+                            event_code=parsed.product_type,
+                            dedupe_keys=tuple(terminal_keys if mixed_wcn else keys),
+                        ),
+                        track_ids=ended_tracks,
+                    )
+                    if mixed_wcn:
+                        terminal_reserved = False
+                    else:
+                        full_reserved = False
+                    if accepted:
+                        if ended_tracks:
+                            _ = _sf_remove_by_vtec_tracks(ended_tracks)
+                            if not active_tracks:
+                                self._remove_matching_ipaws_state(
+                                    code=terminal_code, same_locs=same_locs, reason="nwws:terminal"
+                                )
+                        self._remove_shadowed_ern_state(code=terminal_code, same_locs=same_locs, reason="nwws:terminal")
+                        if not mixed_wcn and active_tracks:
+                            project_feed(active_vtec, best_expiry_from_vtec(active_vtec))
+
+                if full_reserved:
+                    expiry = best_expiry_from_vtec(active_vtec)
+                    primary = _nw_policy.primary_vtec
+                    track = (
+                        primary.track_id
+                        if primary and primary.track_id in active_tracks
+                        else next(iter(active_tracks), "")
+                    )
+                    fallback_id = f"{parsed.product_type}:{parsed.wfo}:{(parsed.awips_id or '').strip()}"
+                    alert = ActiveAlert(
+                        id=f"NWWS:{track or fallback_id}",
+                        source="NWWS",
+                        event=sf_event_label,
+                        code=same_code,
+                        vtec=active_vtec,
+                        headline=sf_headline,
+                        script_text=spoken.script,
+                        audio_path=None,
+                        expires=(expiry or (now + dt.timedelta(hours=6))).isoformat(),
+                        issued=issued.isoformat(),
+                        same_locs=same_locs,
+                        cycle_only=not should_full,
+                    )
+                    accepted = service.accept(
+                        alert,
+                        AlertInterrupt(
+                            source="nwws-full" if should_full else "nwws-voice",
+                            key=product_key,
+                            full=should_full,
+                            meta=meta,
+                            event_code=render_parsed.product_type,
+                            same_locations=tuple(same_for_render),
+                            dedupe_keys=tuple(keys),
+                        ),
+                    )
+                    full_reserved = False
+                    if accepted:
+                        self._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"nwws:{alert.id}")
+                        project_feed(active_vtec, expiry)
+                return
+
+            # Acceptance before audio delivery: persist the lifecycle decision
+            # (including CAN/EXP removals) with no audio yet. If the main
+            # render/push fails, the outer finally releases dedupe but this
+            # accepted state remains; airing is confirmed only after success.
+            try:
+                _pre_exp_utc = best_expiry_from_vtec(vtec)
+                _pre_expires = (
+                    _pre_exp_utc.isoformat()
+                    if _pre_exp_utc
+                    else (dt.datetime.now(dt.UTC) + dt.timedelta(hours=6)).isoformat()
+                )
+                _pre_same_code = _nw_policy.same_code or _safe_event_code(parsed.product_type)
+                _pre_same_locs = list(in_area_same) if in_area_same else []
+                _pre_track_ids = {_vtec_track_id(v) for v in vtec if _vtec_track_id(v)}
+                _pre_issued = sf_issued_dt or dt.datetime.now(dt.UTC)
+                if _pre_issued.tzinfo is None:
+                    _pre_issued = _pre_issued.replace(tzinfo=dt.UTC)
+                if vtec_actions & {"CAN", "EXP"} and not should_full:
+                    _pre_cancel = _nw_policy.cancel_tracks
+                    _pre_cont = _nw_policy.continuation_tracks
+                    if not _pre_cancel and not _pre_cont:
+                        _pre_cancel = frozenset(t for t in _pre_track_ids if t)
+                    if _pre_cancel:
+                        self.alert_tracker.remove_by_vtec_tracks(
+                            _pre_cancel, reason=f"nwws:{parsed.product_type}:pre-accept"
+                        )
+                        self._remove_matching_ipaws_state(
+                            code=_pre_same_code, same_locs=_pre_same_locs, reason="nwws:pre-accept"
+                        )
+                        self._remove_shadowed_ern_state(
+                            code=_pre_same_code, same_locs=_pre_same_locs, reason="nwws:pre-accept"
+                        )
+                    if _pre_cont:
+                        _tid = next(iter(_pre_cont), None)
+                        self.alert_tracker.add_or_update(
+                            ActiveAlert(
+                                id=f"NWWS:{_tid}"
+                                if _tid
+                                else f"NWWS:{parsed.product_type}:{parsed.wfo}:{(parsed.awips_id or '').strip()}",
+                                source="NWWS",
+                                event=sf_event_label,
+                                code=_pre_same_code,
+                                vtec=vtec,
+                                headline=sf_headline,
+                                script_text=spoken.script,
+                                audio_path=None,
+                                expires=_pre_expires,
+                                issued=_pre_issued.isoformat(),
+                                same_locs=_pre_same_locs,
+                                cycle_only=True,
+                            )
+                        )
+                else:
+                    _tid = next(iter(_pre_track_ids), None)
+                    self.alert_tracker.add_or_update(
+                        ActiveAlert(
+                            id=f"NWWS:{_tid}"
+                            if _tid
+                            else f"NWWS:{parsed.product_type}:{parsed.wfo}:{(parsed.awips_id or '').strip()}",
+                            source="NWWS",
+                            event=sf_event_label,
+                            code=_pre_same_code,
+                            vtec=vtec,
+                            headline=sf_headline,
+                            script_text=spoken.script,
+                            audio_path=None,
+                            expires=_pre_expires,
+                            issued=_pre_issued.isoformat(),
+                            same_locs=_pre_same_locs,
+                            cycle_only=not should_full,
+                        )
+                    )
+            except Exception:
+                log.exception("AlertTracker: failed to accept NWWS type=%s", parsed.product_type)
+            else:
+                if full_reserved:
+                    project_feed(vtec, exp_utc)
+
             if should_full and full_reserved:
 
                 async def _render_nwws_full():
@@ -823,21 +1043,8 @@ class NwwsRuntime:
                     parsed.product_type,
                     discord_event_code,
                 )
-            _sf_mode = getattr(spoken, "mode", ("FULL" if should_full else "VOICE"))
-            _station_feed_note_nwws(
-                parsed,
-                mode=_sf_mode,
-                same_locations=list(in_area_same or []),
-                out_wav=str(out_wav),
-                product_id=pid,
-                expires_at=exp_utc,
-                vtec=vtec,
-                official_text=official_text,
-                issued_at=sf_issued_dt,
-                event_text=sf_event_label,
-                headline=sf_headline,
-                area_text=sf_area_text,
-            )
+            if not vtec_actions & {"CAN", "EXP"}:
+                project_feed(vtec, exp_utc, str(out_wav), delivery_state="delivered")
             _discord_audit(
                 self.discord,
                 "station_feed_update",
@@ -846,7 +1053,7 @@ class NwwsRuntime:
                 event=sf_event_label,
                 code=discord_event_code,
                 alert_id=(tracks[0][0] if tracks else (parsed.awips_id or "")),
-                details={"mode": _sf_mode, "same_targets": len(in_area_same or [])},
+                details={"mode": feed_mode, "same_targets": len(in_area_same or [])},
             )
 
             self._schedule_cycle_refill("post-alert")
@@ -860,7 +1067,7 @@ class NwwsRuntime:
                 _nw_expires_iso = (
                     _nw_exp_utc.isoformat()
                     if _nw_exp_utc
-                    else (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=6)).isoformat()
+                    else (dt.datetime.now(dt.UTC) + dt.timedelta(hours=6)).isoformat()
                 )
                 _nw_same_code = _nw_policy.same_code or _safe_event_code(parsed.product_type)
                 _nw_same_locs = list(in_area_same) if in_area_same else []
@@ -911,9 +1118,9 @@ class NwwsRuntime:
                             if _nw_tid_str
                             else (f"NWWS:{parsed.product_type}:{parsed.wfo}:{(parsed.awips_id or '').strip()}")
                         )
-                        _nw_issued = sf_issued_dt or dt.datetime.now(dt.timezone.utc)
+                        _nw_issued = sf_issued_dt or dt.datetime.now(dt.UTC)
                         if _nw_issued.tzinfo is None:
-                            _nw_issued = _nw_issued.replace(tzinfo=dt.timezone.utc)
+                            _nw_issued = _nw_issued.replace(tzinfo=dt.UTC)
                         _ae_nw_con = ActiveAlert(
                             id=_nw_tracker_id,
                             source="NWWS",
@@ -950,9 +1157,9 @@ class NwwsRuntime:
                         else (f"NWWS:{parsed.product_type}:{parsed.wfo}:{(parsed.awips_id or '').strip()}")
                     )
                     _nw_is_cycle_only = not should_full
-                    _nw_issued = sf_issued_dt or dt.datetime.now(dt.timezone.utc)
+                    _nw_issued = sf_issued_dt or dt.datetime.now(dt.UTC)
                     if _nw_issued.tzinfo is None:
-                        _nw_issued = _nw_issued.replace(tzinfo=dt.timezone.utc)
+                        _nw_issued = _nw_issued.replace(tzinfo=dt.UTC)
                     _ae_nw = ActiveAlert(
                         id=_nw_tracker_id,
                         source="NWWS",

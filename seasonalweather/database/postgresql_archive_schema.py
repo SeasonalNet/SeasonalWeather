@@ -43,4 +43,5 @@ CREATE TABLE {table} (
 """
 
 
+ARCHIVE_V1_TABLE_NAMES = tuple(table for table, _ in _V1_TABLES)
 ARCHIVE_V1_SQL = tuple(_create_table(table, relationships) for table, relationships in _V1_TABLES)

@@ -23,7 +23,7 @@ from ..config import OptionalServiceNetworkConfig, PostgresArchiveConfig
 from .fact_storage_schema import FACT_CANDIDATES_V1_SQL
 from .geographic_schema import GEOGRAPHIC_V1_SQL, GEOGRAPHIC_V2_SQL
 from .postgresql import default_postgres_connector
-from .postgresql_archive_schema import ARCHIVE_V1_SQL
+from .postgresql_archive_schema import ARCHIVE_V1_SQL, ARCHIVE_V1_TABLE_NAMES
 
 log = logging.getLogger("seasonalweather.database.postgresql_migrations")
 
@@ -390,6 +390,7 @@ class PostgresMigrationRunner:
         connection.execute(_metadata_ddl(metadata_table))
         rows = _fetchall(connection.execute(_metadata_select(metadata_table)))
         applied = self._validate_history(rows)
+        self._validate_applied_relations(connection, schema=schema, applied=applied)
         pending = tuple(migration for migration in self.migrations if migration.version not in applied)
         if not pending:
             connection.commit()
@@ -399,6 +400,26 @@ class PostgresMigrationRunner:
             self._apply_one(connection, metadata_table, migration, schema=schema)
         connection.commit()
         return MigrationResult("applied", pending[-1].version, tuple(migration.version for migration in pending))
+
+    @staticmethod
+    def _validate_applied_relations(
+        connection: PostgresMigrationConnection,
+        *,
+        schema: str,
+        applied: dict[int, PostgresMigration],
+    ) -> None:
+        archive_migration = applied.get(1)
+        if archive_migration is None or archive_migration.name != "core_archive_schema":
+            return
+        for table in ARCHIVE_V1_TABLE_NAMES:
+            relation = f'"{schema}"."{table}"'
+            rows = _fetchall(connection.execute("SELECT to_regclass(%s) IS NOT NULL", (relation,)))
+            relation_exists = bool(cast(object, rows[0][0])) if rows else False
+            if not relation_exists:
+                raise MigrationHistoryError(
+                    f"PostgreSQL migration metadata claims archive schema v1 is applied, but required relation "
+                    f"{schema}.{table} is missing"
+                )
 
     @staticmethod
     def _require_manual_approval(

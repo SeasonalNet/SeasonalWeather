@@ -18,6 +18,7 @@ from seasonalweather.database.fact_storage import (
     PostgresFactCandidateRepository,
 )
 from seasonalweather.database.postgresql_archive import ArchiveOrigin, ArchiveTable, PostgresArchiveRepository
+from seasonalweather.database.postgresql_archive_schema import ARCHIVE_V1_TABLE_NAMES
 from seasonalweather.database.postgresql_migrations import (
     POSTGRES_MIGRATIONS,
     MigrationOperationKind,
@@ -180,7 +181,14 @@ def test_v4_upgrades_existing_archive_without_changing_prior_migrations(connecti
     ]
     migration = POSTGRES_MIGRATIONS[3]
     upgraded_history = [*history, (migration.version, migration.name, migration.checksum, migration.safety.value)]
-    connection.execute.return_value.fetchall.side_effect = [history, [("public",)], upgraded_history]
+    relation_checks = [[(True,)] for _ in ARCHIVE_V1_TABLE_NAMES]
+    connection.execute.return_value.fetchall.side_effect = [
+        history,
+        *relation_checks,
+        [("public",)],
+        upgraded_history,
+        *relation_checks,
+    ]
     runner = PostgresMigrationRunner(
         configuration=PostgresArchiveConfig(schema="test_archive"),
         network=OptionalServiceNetworkConfig(enabled=True),

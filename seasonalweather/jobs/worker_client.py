@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import hashlib
 import json
 import os
 import shutil
@@ -112,17 +113,18 @@ class WorkerInputStore:
         self.maximum_bytes = int(maximum_bytes)
 
     def put(
-        self, *, text: str, configuration: WorkerSynthesisConfiguration, markup_mode: str = "plain"
+        self,
+        *,
+        text: str,
+        configuration: WorkerSynthesisConfiguration,
+        markup_mode: str = "plain",
+        revision: str | None = None,
     ) -> tuple[str, str]:
         if not text or len(text.encode("utf-8")) > self.maximum_bytes // 2:
             raise ValueError("worker synthesis input is empty or overlong")
         self.root.mkdir(mode=0o750, parents=True, exist_ok=True)
-        content_ref = f"content_{uuid.uuid4().hex[:20]}"
-        profile_ref = f"profile_{uuid.uuid4().hex[:20]}"
         descriptor = {
             "schema_version": 1,
-            "content_ref": content_ref,
-            "voice_profile_ref": profile_ref,
             "text": text,
             "markup_mode": markup_mode,
             "engine": configuration.engine,
@@ -135,6 +137,8 @@ class WorkerInputStore:
             "voicetext_paul": configuration.voicetext_paul,
             "data_base": configuration.data_base,
         }
+        content_ref, profile_ref = _descriptor_references(descriptor, revision)
+        descriptor.update(content_ref=content_ref, voice_profile_ref=profile_ref)
         encoded = json.dumps(descriptor, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         if len(encoded) > self.maximum_bytes:
             raise ValueError("worker synthesis descriptor exceeds configured bounds")
@@ -166,6 +170,14 @@ class WorkerInputStore:
         if not isinstance(value, dict) or value.get("content_ref") != content_ref:
             raise ValueError("worker synthesis descriptor identity is invalid")
         return value
+
+
+def _descriptor_references(descriptor: dict[str, Any], revision: str | None) -> tuple[str, str]:
+    if revision is None:
+        return f"content_{uuid.uuid4().hex[:20]}", f"profile_{uuid.uuid4().hex[:20]}"
+    serialized = json.dumps([revision, descriptor], sort_keys=True, separators=(",", ":"))
+    identifier = hashlib.sha256(serialized.encode()).hexdigest()[:32]
+    return f"content_{identifier}", f"profile_{identifier}"
 
 
 class WorkerSynthesisClient:
@@ -224,8 +236,7 @@ class WorkerSynthesisClient:
         content_identity: str | None = None,
         markup_mode: str = "plain",
     ) -> None:
-        if self._job_service is None or self._repository is None or self._active_root is None:
-            raise WorkerJobUnavailable("worker job service is not bound")
+        self._require_binding()
         if purpose not in {"routine", "alert", "administrative"}:
             raise ValueError("unsupported worker synthesis purpose")
         if purpose == "administrative":
@@ -245,8 +256,12 @@ class WorkerSynthesisClient:
         try:
             if markup_mode not in {"plain", "ssml", "engine"}:
                 raise ValueError("unsupported synthesis markup mode")
+            revision = event_identity if source_identity == "alert_delivery" else None
             content_ref, profile_ref = self.input_store.put(
-                text=text, configuration=configuration, markup_mode=markup_mode
+                text=text,
+                configuration=configuration,
+                markup_mode=markup_mode,
+                revision=revision,
             )
             generation = self.configuration_generation
             job_type, payload, dedupe_key = self._job_request(
@@ -260,16 +275,9 @@ class WorkerSynthesisClient:
                 event_identity=event_identity,
                 content_identity=content_identity,
             )
-            admission = await asyncio.to_thread(
-                self._job_service.admit,
-                job_type=job_type,
-                payload=payload,
-                deadline_at=deadline,
-                dedupe_key=dedupe_key,
-                config_generation=generation,
-            )
+            job_id = await self._admit_synthesis(job_type, payload, deadline, dedupe_key, generation, revision)
             await self._wait_for_result(
-                job_id=admission.job.job_id,
+                job_id=job_id,
                 output_path=output_path,
                 deadline=deadline,
                 cancellation=cancellation,
@@ -285,6 +293,36 @@ class WorkerSynthesisClient:
             output_path,
             latency_seconds=max(0.0, asyncio.get_running_loop().time() - started),
         )
+
+    def _require_binding(self) -> None:
+        if self._job_service is None or self._repository is None or self._active_root is None:
+            raise WorkerJobUnavailable("worker job service is not bound")
+
+    async def _admit_synthesis(
+        self,
+        job_type: JobType,
+        payload: dict[str, Any],
+        deadline: dt.datetime,
+        dedupe_key: str,
+        generation: int,
+        revision: str | None,
+    ) -> str:
+        repository, job_service = self._repository, self._job_service
+        if repository is None or job_service is None:
+            raise WorkerJobUnavailable("worker job service is not bound")
+        if revision is not None:
+            committed = await asyncio.to_thread(repository.find_committed_synthesis, job_type, dedupe_key, generation)
+            if committed is not None:
+                return str(committed.job_id)
+        admission = await asyncio.to_thread(
+            job_service.admit,
+            job_type=job_type,
+            payload=payload,
+            deadline_at=deadline,
+            dedupe_key=dedupe_key,
+            config_generation=generation,
+        )
+        return str(admission.job.job_id)
 
     def _observe_worker_request(self, request: Any) -> None:
         if self._tts_metrics is not None:

@@ -6,10 +6,9 @@ import hashlib
 import logging
 import re
 import time
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from ..alerts.active import _vtec_track_id
-from .formatters import strip_nws_product_headers
 from ..alerts.vtec import (
     VTEC_FIND_RE as _VTEC_FIND_RE,
 )
@@ -22,12 +21,16 @@ from ..alerts.vtec import (
 from ..config import AppConfig
 from ..database.station_feed import StationFeedRepository
 from ..diagnostics.bindings import FOUNDATION_CODES
+from ..jobs.maintenance import MaintenanceJobDelegator
+from ..jobs.schemas import ReconcileTarget
 from ..same.events import (
     label_or_code as _same_label_or_code,
 )
 from ..same.events import (
     org_broadcast_prefix as _eas_org_broadcast_prefix,
 )
+from .cap_policy import best_expiry_from_vtec
+from .formatters import strip_nws_product_headers
 from .station_feed import FeedSender, StationFeedAlert, build_station_feed_payload
 
 log = logging.getLogger("seasonalweather")
@@ -82,7 +85,7 @@ def _sf_diagnose(exception: BaseException, message: str) -> None:
 
 
 def _sf_now_iso() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    return dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
 
 
 def _sf_parse_dt(value):
@@ -122,6 +125,7 @@ def _sf_sha1_12(s: str) -> str:
 
 _STATION_FEED_STATE: dict[str, tuple[StationFeedAlert, float]] = {}
 _STATION_FEED_REPO: StationFeedRepository | None = None
+_STATION_FEED_MAINTENANCE: MaintenanceJobDelegator | None = None
 
 
 def _sf_enabled() -> bool:
@@ -142,6 +146,11 @@ def _sf_cfg():
 def _sf_set_repository(repo: StationFeedRepository | None) -> None:
     global _STATION_FEED_REPO
     _STATION_FEED_REPO = repo
+
+
+def _sf_set_maintenance(delegator: MaintenanceJobDelegator | None) -> None:
+    global _STATION_FEED_MAINTENANCE
+    _STATION_FEED_MAINTENANCE = delegator
 
 
 def _sf_alert_payload(alert):
@@ -188,7 +197,7 @@ def _sf_repo_housekeep(now_ts: float, *, max_items: int) -> int:
     if _STATION_FEED_REPO is None:
         return 0
     try:
-        now = dt.datetime.fromtimestamp(float(now_ts), tz=dt.timezone.utc)
+        now = dt.datetime.fromtimestamp(float(now_ts), tz=dt.UTC)
         removed = _STATION_FEED_REPO.prune_expired(now=now, grace_seconds=_sf_hk_grace_s())
         removed += _STATION_FEED_REPO.trim_to_max(max_items)
         return removed
@@ -244,7 +253,7 @@ def _sf_hydrate_persisted_alerts() -> int:
     if not _sf_enabled() or _STATION_FEED_REPO is None:
         return 0
 
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     _station_id, _source, max_items, _ttl_s = _sf_cfg()
     try:
         payloads = _STATION_FEED_REPO.load_alerts(now=now, max_items=max_items)
@@ -262,9 +271,9 @@ def _sf_hydrate_persisted_alerts() -> int:
             if not alert_id or expires_dt is None:
                 continue
             if expires_dt.tzinfo is None:
-                expires_dt = expires_dt.replace(tzinfo=dt.timezone.utc)
+                expires_dt = expires_dt.replace(tzinfo=dt.UTC)
             else:
-                expires_dt = expires_dt.astimezone(dt.timezone.utc)
+                expires_dt = expires_dt.astimezone(dt.UTC)
             if expires_dt <= now:
                 continue
 
@@ -322,7 +331,7 @@ def _station_feed_note_required_test(
     if not _sf_enabled() or StationFeedAlert is None:
         return
     try:
-        now_utc = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        now_utc = dt.datetime.now(dt.UTC).replace(microsecond=0)
         exp_utc = now_utc + dt.timedelta(minutes=30)
         label = _same_label_or_code(code)
         sender = FeedSender(name="SeasonalWeather", kind="origin") if FeedSender else None
@@ -363,7 +372,7 @@ def _station_feed_note_manual(
         return
     try:
         event_text = _same_label_or_code(event_code)
-        now_utc = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        now_utc = dt.datetime.now(dt.UTC).replace(microsecond=0)
         expires_at = now_utc + dt.timedelta(minutes=max(1, int(expires_in_minutes or 30)))
         sender_name = (sender or "SeasonalWeather").strip()
         if voice_mode == "full_eas":
@@ -416,7 +425,7 @@ def _sf_emit(alert, *, expires_at=None) -> None:
         exp_dt = _sf_parse_dt(expires_at)
         exp_ts = exp_dt.timestamp() if exp_dt else (now_ts + ttl_s)
         _STATION_FEED_STATE[alert.id] = (alert, exp_ts)
-        _sf_repo_upsert(alert, expires_at=exp_dt or expires_at or dt.datetime.fromtimestamp(exp_ts, tz=dt.timezone.utc))
+        _sf_repo_upsert(alert, expires_at=exp_dt or expires_at or dt.datetime.fromtimestamp(exp_ts, tz=dt.UTC))
     except Exception:
         log.exception("Station feed: failed to update handled-alerts feed")
 
@@ -702,8 +711,8 @@ _SF_ZCZC_RE = re.compile(
 
 
 def _sf_same_jday_to_utc(jday: int, hh: int, mm: int):
-    now = dt.datetime.now(dt.timezone.utc)
-    base = dt.datetime(now.year, 1, 1, tzinfo=dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
+    base = dt.datetime(now.year, 1, 1, tzinfo=dt.UTC)
     cand = base + dt.timedelta(days=jday - 1, hours=hh, minutes=mm)
 
     # Year rollover sanity: choose the closest plausible year
@@ -774,8 +783,8 @@ def _sf_make_eas_headline(*, org, event_text, area_text, start_utc, end_utc, sen
 
 
 _DEFAULT_SF_NWWS_TZ_OFFSETS: dict[str, dt.tzinfo] = {
-    "UTC": dt.timezone.utc,
-    "GMT": dt.timezone.utc,
+    "UTC": dt.UTC,
+    "GMT": dt.UTC,
     "EST": dt.timezone(dt.timedelta(hours=-5)),
     "EDT": dt.timezone(dt.timedelta(hours=-4)),
     "CST": dt.timezone(dt.timedelta(hours=-6)),
@@ -802,7 +811,7 @@ def _sf_nwws_tzinfo_from_override(value):
         return None
     su = s.upper()
     if su in {"UTC", "GMT", "Z"}:
-        return dt.timezone.utc
+        return dt.UTC
     m = re.fullmatch(r"([+-])(\d{1,2}):(\d{2})", s)
     if m:
         sign = 1 if m.group(1) == "+" else -1
@@ -934,7 +943,7 @@ def _sf_nwws_best_issued_dt(parsed, official_text: str):
     issued = _sf_parse_dt(getattr(parsed, "issued", None))
     if issued is not None:
         if issued.tzinfo is None:
-            issued = issued.replace(tzinfo=dt.timezone.utc)
+            issued = issued.replace(tzinfo=dt.UTC)
         return issued
     return _sf_nwws_parse_header_issued_dt(official_text)
 
@@ -1041,24 +1050,54 @@ def _sf_hk_grace_s() -> int:
 _STATION_FEED_HK_STOP: asyncio.Event | None = None
 
 
-def _sf_station_feed_housekeeping_once():
-    """
-    Prune the in-memory StationFeed cache and SQLite read model.
-    """
-    if not _sf_enabled():
-        return
-    if _APP_CFG is not None and not _APP_CFG.station_feed.housekeeping.enabled:
-        return
+def _sf_local_station_feed_housekeeping(now_ts: float, *, max_items: int) -> None:
+    _ = _sf_prune(now_ts, max_items=max_items)
+    _ = _sf_repo_housekeep(now_ts, max_items=max_items)
 
+
+async def _sf_delegate_station_feed_housekeeping(now_ts: float, *, max_items: int) -> None:
+    if _STATION_FEED_MAINTENANCE is None or not _STATION_FEED_MAINTENANCE.available() or _STATION_FEED_REPO is None:
+        _sf_local_station_feed_housekeeping(now_ts, max_items=max_items)
+        return
+    now = dt.datetime.fromtimestamp(float(now_ts), tz=dt.UTC)
+    candidate_ids = _STATION_FEED_REPO.housekeeping_candidates(
+        now=now,
+        grace_seconds=_sf_hk_grace_s(),
+        max_items=max_items,
+    )[:10_000]
+    refs = {
+        f"station_feed_{hashlib.sha256(alert_id.encode()).hexdigest()[:32]}": alert_id for alert_id in candidate_ids
+    }
+    records = [{"record_ref": record_ref, "changed": True} for record_ref in refs]
+    result = await _STATION_FEED_MAINTENANCE.reconcile(
+        target=ReconcileTarget.STATION_FEED,
+        records=records,
+    )
+    if result is None:
+        return
+    accepted = _STATION_FEED_MAINTENANCE.accept_result(
+        result,
+        target=ReconcileTarget.STATION_FEED,
+        records=records,
+    )
+    accepted_ids = [refs[record_ref] for record_ref in accepted]
+    for alert_id in accepted_ids:
+        _STATION_FEED_STATE.pop(alert_id, None)
+    _sf_repo_delete(accepted_ids)
+
+
+async def _sf_station_feed_housekeeping_once() -> None:
+    """Prune the StationFeed cache and read model through worker findings."""
+    if not _sf_enabled() or (_APP_CFG is not None and not _APP_CFG.station_feed.housekeeping.enabled):
+        return
+    now_ts = time.time()
+    _station_id, _source, max_items, _ttl_s = _sf_cfg()
     try:
-        now_ts = time.time()
-        _station_id, _source, max_items, _ttl_s = _sf_cfg()
-
-        _sf_prune(now_ts, max_items=max_items)
-        _sf_repo_housekeep(now_ts, max_items=max_items)
+        await _sf_delegate_station_feed_housekeeping(now_ts, max_items=max_items)
     except Exception as exc:
-        log.exception("Station feed housekeeping: tick failed")
-        _sf_diagnose(exc, "Station-feed housekeeping tick failed.")
+        log.exception("Station feed housekeeping: delegation failed; using local housekeeping")
+        _sf_diagnose(exc, "Station-feed housekeeping delegation failed.")
+        _sf_local_station_feed_housekeeping(now_ts, max_items=max_items)
 
 
 async def _sf_station_feed_hk_loop() -> None:
@@ -1067,7 +1106,7 @@ async def _sf_station_feed_hk_loop() -> None:
         return
     while not stop.is_set():
         try:
-            _sf_station_feed_housekeeping_once()
+            await _sf_station_feed_housekeeping_once()
         except Exception:
             log.exception("Station feed housekeeping: loop error")
         try:
@@ -1111,7 +1150,16 @@ def _sf_is_non_alert_station_item(*, alert_id=None, source=None, event=None, hea
     return False
 
 
-async def _station_feed_note_cap(ev, *, mode: str, same_locations, out_wav: str, same_code=None, vtec=None) -> None:
+async def _station_feed_note_cap(
+    ev,
+    *,
+    mode: str,
+    same_locations,
+    out_wav: str,
+    same_code=None,
+    vtec=None,
+    delivery_state: Literal["accepted", "delivered"] = "accepted",
+) -> None:
     if not _sf_enabled():
         return
     try:
@@ -1169,7 +1217,7 @@ async def _station_feed_note_cap(ev, *, mode: str, same_locations, out_wav: str,
                     hour = int(hm[0:2])
                     minute = int(hm[2:4])
 
-                    ends.append(dt.datetime(year, month, day, hour, minute, tzinfo=dt.timezone.utc))
+                    ends.append(dt.datetime(year, month, day, hour, minute, tzinfo=dt.UTC))
 
                 return max(ends) if ends else None
             except Exception:
@@ -1238,7 +1286,9 @@ async def _station_feed_note_cap(ev, *, mode: str, same_locations, out_wav: str,
         sender_name = f"NWS CAP{f'/{wfo}' if wfo else ''}"
         sender = FeedSender(name=sender_name, kind="origin") if FeedSender else None
 
-        links = {"mode": mode, "wav": out_wav}
+        links = {"mode": mode, "delivery_state": delivery_state}
+        if delivery_state == "delivered" and out_wav:
+            links["wav"] = out_wav
         if nws_alert_url:
             links["nws"] = nws_alert_url
         if same_code:
@@ -1261,13 +1311,16 @@ async def _station_feed_note_cap(ev, *, mode: str, same_locations, out_wav: str,
             sameCodes=[str(x) for x in (same_locations or [])],
             from_=sender,
             links=links,
+            delivery_state=delivery_state,
         )
         _sf_emit(alert, expires_at=expires_at)
     except Exception:
         log.exception("Station feed: failed to note CAP alert")
 
 
-def _station_feed_note_ern(ev, *, same_locations, out_wav: str) -> None:
+def _station_feed_note_ern(
+    ev, *, same_locations, out_wav: str, delivery_state: Literal["accepted", "delivered"] = "accepted"
+) -> None:
     if not _sf_enabled():
         return
     try:
@@ -1329,7 +1382,9 @@ def _station_feed_note_ern(ev, *, same_locations, out_wav: str) -> None:
 
         alert_id = getattr(ev, "id", None) or _sf_sha1_12(f"ern:{event_text}:{headline}:{sender_name}:{out_wav}")
 
-        links = {"mode": "REL", "wav": out_wav, "via": "ERN/GWES"}
+        links = {"mode": "REL", "via": "ERN/GWES", "delivery_state": delivery_state}
+        if delivery_state == "delivered" and out_wav:
+            links["wav"] = out_wav
 
         alert = StationFeedAlert(
             id=str(alert_id),
@@ -1346,6 +1401,7 @@ def _station_feed_note_ern(ev, *, same_locations, out_wav: str) -> None:
             sameCodes=same_codes,
             from_=sender,
             links=links,
+            delivery_state=delivery_state,
         )
         _sf_emit(alert, expires_at=expires_at)
     except Exception:
@@ -1366,6 +1422,7 @@ def _station_feed_note_nwws(
     event_text=None,
     headline=None,
     area_text=None,
+    delivery_state: Literal["accepted", "delivered"] = "accepted",
 ) -> None:
     if not _sf_enabled():
         return
@@ -1375,13 +1432,19 @@ def _station_feed_note_nwws(
         prod_type = getattr(parsed, "product_type", None) or "NWWS"
         base_text = str(official_text or getattr(parsed, "raw_text", "") or "")
         raw_vtec = [str(x) for x in (vtec or []) if str(x).strip()]
-        if not raw_vtec and base_text:
+        if vtec is None and base_text:
             raw_vtec = _VTEC_FIND_RE.findall(base_text)
+        ended = {track for track, act in _sf_vtec_tracks(raw_vtec) if act in {"CAN", "EXP"}}
+        if ended:
+            active_vtec = [
+                raw for raw in raw_vtec if not any(act in {"CAN", "EXP"} for _, act in _sf_vtec_tracks([raw]))
+            ]
+            _sf_remove_by_vtec_tracks(ended.difference(_sf_vtec_track_ids(active_vtec)))
+            if not active_vtec:
+                return
+            raw_vtec = active_vtec
+            expires_at = best_expiry_from_vtec(raw_vtec)
         vtec_tracks = _sf_vtec_track_ids(raw_vtec)
-        vtec_actions = {act for (_track, act) in _sf_vtec_tracks(raw_vtec)} if raw_vtec else set()
-        if vtec_actions & {"CAN", "EXP"}:
-            _sf_remove_by_vtec_tracks(vtec_tracks)
-            return
 
         key = f"nwws:{prod_type}:{awips}:{wfo}:{issued_at or getattr(parsed, 'issued', None)}"
         alert_id = vtec_tracks[0] if vtec_tracks else _sf_sha1_12(key)
@@ -1389,7 +1452,7 @@ def _station_feed_note_nwws(
 
         issued_dt = _sf_parse_dt(issued_at) if issued_at is not None else _sf_nwws_best_issued_dt(parsed, base_text)
         if issued_dt is not None and issued_dt.tzinfo is None:
-            issued_dt = issued_dt.replace(tzinfo=dt.timezone.utc)
+            issued_dt = issued_dt.replace(tzinfo=dt.UTC)
 
         end_raw = (
             expires_at
@@ -1410,7 +1473,9 @@ def _station_feed_note_nwws(
         ).strip()
         area_display = str(area_text or "").strip() or _sf_nwws_area_from_text(base_text) or str(wfo)
 
-        links = {"mode": mode, "wav": out_wav}
+        links: dict[str, Any] = {"mode": mode, "delivery_state": delivery_state}
+        if delivery_state == "delivered" and out_wav:
+            links["wav"] = out_wav
         if product_id:
             links["nws"] = f"https://api.weather.gov/products/{product_id}"
         if raw_vtec:
@@ -1431,14 +1496,59 @@ def _station_feed_note_nwws(
             sameCodes=[str(x) for x in (same_locations or [])],
             from_=sender,
             links=links,
+            delivery_state=delivery_state,
         )
         _sf_emit(alert, expires_at=(end_dt or end_raw))
     except Exception:
         log.exception("Station feed: failed to note NWWS toneout")
 
 
+def _sf_ipaws_identity(ev) -> tuple[str, str, str]:
+    code = str(getattr(ev, "event_code", "") or getattr(ev, "code", "") or "")
+    event = str(getattr(ev, "event", "") or code or "Alert")
+    headline = str(getattr(ev, "headline", "") or event)
+    return code, event, headline
+
+
+def _station_feed_note_ipaws(
+    ev, *, mode: str, same_locations, out_wav: str, delivery_state: Literal["accepted", "delivered"] = "accepted"
+) -> None:
+    if not _sf_enabled():
+        return
+    try:
+        _code, event, headline = _sf_ipaws_identity(ev)
+        sent_raw = getattr(ev, "sent", None)
+        expires_raw = getattr(ev, "expires", None)
+        end_dt = _sf_parse_dt(expires_raw) if expires_raw else None
+        expires_at = end_dt or (dt.datetime.now(dt.UTC) + dt.timedelta(hours=2))
+        links: dict[str, Any] = {"mode": mode, "delivery_state": delivery_state}
+        if delivery_state == "delivered" and out_wav:
+            links["wav"] = out_wav
+        alert = StationFeedAlert(
+            id=f"IPAWS:{str(getattr(ev, 'identifier', '') or '')}",
+            event=event,
+            headline=headline,
+            severity="Unknown",
+            urgency="Unknown",
+            certainty="Unknown",
+            area="; ".join([str(x) for x in (same_locations or []) if str(x).strip()]),
+            effective=_sf_iso(sent_raw),
+            ends=_sf_iso(expires_at),
+            expires=_sf_iso(expires_at),
+            sent=_sf_iso(sent_raw),
+            sameCodes=[str(x) for x in (same_locations or [])],
+            from_=FeedSender(name="IPAWS", kind="origin"),
+            links=links,
+            delivery_state=delivery_state,
+        )
+        _sf_emit(alert, expires_at=expires_at)
+    except Exception:
+        log.exception("Station feed: failed to note IPAWS alert")
+
+
 # Public aliases used by main.py while StationFeed runtime is being extracted.
 set_repository = _sf_set_repository
+set_maintenance = _sf_set_maintenance
 enabled = _sf_enabled
 cfg = _sf_cfg
 parse_dt = _sf_parse_dt
@@ -1465,6 +1575,7 @@ nwws_extract_issuer = _sf_nwws_extract_issuer
 make_eas_headline = _sf_make_eas_headline
 note_cap = _station_feed_note_cap
 note_ern = _station_feed_note_ern
+note_ipaws = _station_feed_note_ipaws
 note_nwws = _station_feed_note_nwws
 note_manual = _station_feed_note_manual
 note_required_test = _station_feed_note_required_test

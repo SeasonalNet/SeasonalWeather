@@ -53,9 +53,9 @@ class JobScheduler:
             candidate_job_ids=candidate_job_ids,
         )
 
-    def pending_candidates(self, *, limit: int = 128) -> tuple[JobRecord, ...]:
+    def pending_candidates(self, *, limit: int = 128, offset: int = 0) -> tuple[JobRecord, ...]:
         now = self.clock()
-        jobs = self.repository.list_jobs(statuses=(JobStatus.PENDING,), limit=limit)
+        jobs = self.repository.list_jobs(statuses=(JobStatus.PENDING,), limit=limit, offset=offset)
         return tuple(
             sorted(
                 (job for job in jobs if not job.cancel_requested and job.not_before <= now < job.deadline_at),

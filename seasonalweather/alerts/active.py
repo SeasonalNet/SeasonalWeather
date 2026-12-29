@@ -18,11 +18,11 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
-from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Collection
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from ..database.alerts import AlertStateRepository
+from ..database.alerts import AlertDeliveryRow, AlertStateRepository
 from ..database.core import SeasonalDatabase
 from ..diagnostics.bindings import FOUNDATION_CODES
 
@@ -209,6 +209,7 @@ class ActiveAlert:
     last_aired: str | None = None
     airing_count: int = 0
     created_at: str | None = None
+    delivery_revision: str | None = None
 
     # ------------------------------------------------------------------
     # Helpers
@@ -366,23 +367,67 @@ class AlertTracker:
     #  Mutation                                                            #
     # ------------------------------------------------------------------ #
 
-    def add_or_update(self, alert: ActiveAlert) -> None:
+    def _preserve_chronology(self, prev: ActiveAlert, alert: ActiveAlert) -> None:
+        # Preserve original chronology so updates do not jump the queue.
+        alert.created_at = prev.created_at or alert.created_at
+        alert.issued = prev.issued or alert.issued
+        alert.first_aired = prev.first_aired or alert.first_aired
+        alert.last_aired = prev.last_aired or alert.last_aired
+        alert.airing_count = max(int(prev.airing_count or 0), int(alert.airing_count or 0))
+        if alert.watch_number is None:
+            alert.watch_number = prev.watch_number
+
+    def add_or_update(self, alert: ActiveAlert, *, delivery: AlertDeliveryRow | None = None) -> None:
         """Register or refresh an alert slot. Persists immediately."""
         prev = self._alerts.get(alert.id)
         if prev is not None:
-            # Preserve original chronology so updates do not jump the queue.
-            alert.created_at = prev.created_at or alert.created_at
-            alert.issued = prev.issued or alert.issued
-            alert.first_aired = prev.first_aired or alert.first_aired
-            alert.last_aired = prev.last_aired or alert.last_aired
-            alert.airing_count = max(int(prev.airing_count or 0), int(alert.airing_count or 0))
-            if alert.watch_number is None:
-                alert.watch_number = prev.watch_number
+            self._preserve_chronology(prev, alert)
         alert.created_at = alert.created_at or dt.datetime.now(dt.UTC).isoformat()
+        previous = self._alerts.copy() if delivery is not None else None
         self._remove_shadowed_ern_relays_for(alert)
         self._alerts[alert.id] = alert
-        self._persist()
+        try:
+            self._persist(delivery=delivery)
+        except Exception:
+            if previous is not None:
+                self._alerts = previous
+            raise
         self._emit_change(f"add-or-update:{alert.source}:{alert.id}")
+
+    def accept_delivery(self, alert: ActiveAlert, delivery: AlertDeliveryRow) -> bool:
+        if self._repo is None or alert.is_expired() or self._repo.has_delivery(delivery.revision):
+            return False
+        self.add_or_update(replace(alert, audio_path=None, delivery_revision=delivery.revision), delivery=delivery)
+        return True
+
+    def accept_terminal_delivery(self, delivery: AlertDeliveryRow, track_ids: set[str]) -> bool:
+        if self._repo is None or self._repo.has_delivery(delivery.revision):
+            return False
+        previous = self._alerts
+        self._alerts = {
+            key: alert
+            for key, alert in previous.items()
+            if not (track_ids.intersection(alert.vtec_track_ids()) or key == delivery.alert_id)
+        }
+        try:
+            self._persist(delivery=delivery)
+        except Exception:
+            self._alerts = previous
+            raise
+        self._emit_change(f"terminal-delivery:{delivery.alert_id}")
+        return True
+
+    def terminal_delivery_is_current(self, delivery: AlertDeliveryRow, track_ids: set[str]) -> bool:
+        return not any(
+            track_ids.intersection(alert.vtec_track_ids()) or alert.id == delivery.alert_id
+            for alert in self.get_active()
+        )
+
+    def current_delivery(self, delivery: AlertDeliveryRow) -> ActiveAlert | None:
+        alert = self._alerts.get(delivery.alert_id)
+        if alert is not None and alert.delivery_revision == delivery.revision and not alert.is_expired():
+            return alert
+        return None
 
     def remove(self, alert_id: str) -> bool:
         """Remove by ID. Returns True if it existed."""
@@ -404,6 +449,29 @@ class AlertTracker:
         a.airing_count += 1
         self._persist()
 
+    def observe_delivery_output(self, revision: str, audio_path: str) -> ActiveAlert | None:
+        alert = next((item for item in self._alerts.values() if item.delivery_revision == revision), None)
+        if alert is None or alert.is_expired():
+            return None
+        now = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
+        aired = replace(
+            alert,
+            first_aired=alert.first_aired or now,
+            last_aired=now,
+            airing_count=alert.airing_count + 1,
+            audio_path=audio_path or alert.audio_path,
+        )
+        self._alerts[alert.id] = aired
+        try:
+            if self._persist(aired_revision=revision):
+                self._emit_change(f"output:{alert.id}")
+                return aired
+        except Exception:
+            self._alerts[alert.id] = alert
+            raise
+        self._alerts[alert.id] = alert
+        return None
+
     def update_audio_path(self, alert_id: str, audio_path: str) -> None:
         a = self._alerts.get(alert_id)
         if a:
@@ -415,6 +483,8 @@ class AlertTracker:
         a = self._alerts.get(alert_id)
         if a:
             a.script_text = script_text
+            a.audio_path = None
+            a.delivery_revision = None
             self._persist()
             self._emit_change(f"update-script:{alert_id}")
 
@@ -488,9 +558,19 @@ class AlertTracker:
     #  Housekeeping                                                        #
     # ------------------------------------------------------------------ #
 
-    def purge_expired(self, now: dt.datetime | None = None) -> int:
+    def expired_ids(self, now: dt.datetime | None = None) -> list[str]:
         now = now or dt.datetime.now(dt.UTC)
-        dead = [aid for aid, a in self._alerts.items() if a.is_expired(now)]
+        return [aid for aid, alert in self._alerts.items() if alert.is_expired(now)]
+
+    def purge_expired(
+        self,
+        now: dt.datetime | None = None,
+        *,
+        alert_ids: Collection[str] | None = None,
+    ) -> int:
+        now = now or dt.datetime.now(dt.UTC)
+        allowed = set(alert_ids) if alert_ids is not None else None
+        dead = [aid for aid, a in self._alerts.items() if a.is_expired(now) and (allowed is None or aid in allowed)]
         for aid in dead:
             self._alerts.pop(aid)
         if dead:
@@ -547,24 +627,33 @@ class AlertTracker:
             self._diagnose(exc)
             return 0
 
-    def _persist(self) -> None:
+    def _persist(self, *, delivery: AlertDeliveryRow | None = None, aired_revision: str | None = None) -> bool:
         if self._repo is None:
             if not self._warned_no_repo:
                 log.warning("AlertTracker: SQLite repository unavailable; legacy JSON fallback is disabled")
                 self._warned_no_repo = True
-            return
+            return False
         try:
             now_iso = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
             payload = []
             for alert in self._alerts.values():
                 raw = asdict(alert)
-                raw["created_at"] = alert.created_at or alert.issued or now_iso
+                raw["created_at"] = alert.created_at or now_iso
                 raw["updated_at"] = now_iso
                 payload.append(raw)
-            self._repo.replace_active_alerts(payload)
+            tracks = (track for alert in self._alerts.values() for track in alert.vtec_track_ids())
+            return self._repo.replace_active_alerts(
+                payload,
+                delivery=delivery,
+                active_tracks=tracks,
+                aired_revision=aired_revision,
+            )
         except Exception as exc:
             log.exception("AlertTracker: SQLite persist failed; legacy JSON fallback is disabled")
             self._diagnose(exc)
+            if delivery is not None or aired_revision is not None:
+                raise
+            return False
 
     def _diagnose(self, exception: BaseException) -> None:
         sink = self._diagnostic_sink

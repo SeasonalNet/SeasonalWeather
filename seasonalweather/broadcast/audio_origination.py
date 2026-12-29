@@ -80,7 +80,14 @@ class AudioOriginator:
     def assert_station_wav_format(self, wav_path: Path) -> None:
         assert_station_wav_format(wav_path, sample_rate=self.cfg.audio.sample_rate)
 
-    async def render_voice_only_audio(self, script_text: str, *, prefix: str = "capvoice") -> Path:
+    async def render_voice_only_audio(
+        self,
+        script_text: str,
+        *,
+        prefix: str = "capvoice",
+        delivery_revision: str | None = None,
+        delivery_deadline: dt.datetime | None = None,
+    ) -> Path:
         _, audio_dir, _, _ = self._paths()
         ts = _artifact_stamp(self.local_tz)
         safe_prefix = "".join(ch for ch in prefix if ch.isalnum() or ch in {"_", "-"}).strip() or "voice"
@@ -94,7 +101,18 @@ class AudioOriginator:
             staged = staging / "voice-completed.wav"
             write_silence_wav(post, 1.2, self.cfg.audio.sample_rate)
             write_silence_wav(pre, 0.35, self.cfg.audio.sample_rate)
-            await self.synthesizer.synthesize(script_text, tts_path, purpose="routine")
+            if delivery_deadline is None:
+                await self.synthesizer.synthesize(script_text, tts_path, purpose="routine")
+            else:
+                deadline = min(delivery_deadline, dt.datetime.now(dt.UTC) + dt.timedelta(seconds=90))
+                await self.synthesizer.synthesize(
+                    script_text,
+                    tts_path,
+                    purpose="routine",
+                    deadline_at=deadline,
+                    source_identity="alert_delivery",
+                    event_identity=delivery_revision,
+                )
             concat_wavs(staged, [pre, tts_path, post])
             os.replace(staged, out)
         return out
@@ -105,6 +123,8 @@ class AudioOriginator:
         script_text: str,
         *,
         same_locations: list[str] | None = None,
+        delivery_revision: str | None = None,
+        delivery_deadline: dt.datetime | None = None,
     ) -> Path:
         _, audio_dir, _, _ = self._paths()
         ts = _artifact_stamp(self.local_tz)
@@ -146,7 +166,19 @@ class AudioOriginator:
                     self.cfg.audio.sample_rate,
                     amplitude=0.18,
                 )
-            await self.synthesizer.synthesize(script_text, tts_path, purpose="alert")
+            if delivery_revision is None or delivery_deadline is None:
+                await self.synthesizer.synthesize(script_text, tts_path, purpose="alert")
+            else:
+                deadline = min(delivery_deadline, dt.datetime.now(dt.UTC) + dt.timedelta(seconds=90))
+                await self.synthesizer.synthesize(
+                    script_text,
+                    tts_path,
+                    purpose="alert",
+                    deadline_at=deadline,
+                    source_identity="alert_delivery",
+                    event_identity=delivery_revision,
+                    content_identity=delivery_revision,
+                )
             parts = []
             if same_hdr_all:
                 parts.extend([same_hdr_all, gap])

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
-from typing import Any, Dict, Iterable, List, Literal, Optional
-
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass
+from typing import Any, Literal
 
 SenderKind = Literal["relay", "origin", "unknown"]
 
@@ -22,13 +22,14 @@ class StationFeedAlert:
     urgency: str
     certainty: str
     area: str
-    effective: Optional[str]
-    ends: Optional[str]
-    expires: Optional[str]
-    sent: Optional[str]
-    sameCodes: List[str]
-    from_: Optional[FeedSender] = None
-    links: Optional[Dict[str, str]] = None
+    effective: str | None
+    ends: str | None
+    expires: str | None
+    sent: str | None
+    sameCodes: list[str]
+    from_: FeedSender | None = None
+    links: dict[str, str] | None = None
+    delivery_state: Literal["accepted", "delivered"] = "accepted"
 
 
 def _clamp(s: Any, max_len: int) -> str:
@@ -36,10 +37,10 @@ def _clamp(s: Any, max_len: int) -> str:
     return t if len(t) <= max_len else t[:max_len]
 
 
-def _uniq_strs(values: Any) -> List[str]:
+def _uniq_strs(values: Any) -> list[str]:
     if not isinstance(values, list):
         return []
-    out: List[str] = []
+    out: list[str] = []
     seen = set()
     for v in values:
         s = str(v).strip()
@@ -56,8 +57,8 @@ def build_station_feed_payload(
     source: str,
     generated_at_iso: str,
     alerts: Iterable[StationFeedAlert],
-) -> Dict[str, Any]:
-    out_alerts: List[Dict[str, Any]] = []
+) -> dict[str, Any]:
+    out_alerts: list[dict[str, Any]] = []
     for a in alerts:
         d = asdict(a)
         # rename from_ -> from

@@ -9,7 +9,7 @@ from .core import SeasonalDatabase
 
 
 def _utc_now() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc)
+    return dt.datetime.now(dt.UTC)
 
 
 def _to_utc_iso(value: Any) -> str:
@@ -28,10 +28,28 @@ def _to_utc_iso(value: Any) -> str:
                 parsed = _utc_now()
 
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        parsed = parsed.replace(tzinfo=dt.UTC)
     else:
-        parsed = parsed.astimezone(dt.timezone.utc)
+        parsed = parsed.astimezone(dt.UTC)
     return parsed.replace(microsecond=0).isoformat()
+
+
+def _housekeeping_cutoff_iso(now: Any | None, grace_seconds: int) -> str:
+    cutoff = _utc_now() if now is None else (now if isinstance(now, dt.datetime) else None)
+    if cutoff is None:
+        return _to_utc_iso(now)
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=dt.UTC)
+    cutoff -= dt.timedelta(seconds=max(0, int(grace_seconds or 0)))
+    return _to_utc_iso(cutoff.astimezone(dt.UTC))
+
+
+def _housekeeping_candidate_ids(rows: list[Any], *, cutoff_iso: str, limit: int) -> list[str]:
+    return [
+        str(row["alert_id"])
+        for index, row in enumerate(rows)
+        if str(row["expires_at"]) < cutoff_iso or (limit > 0 and index >= limit)
+    ]
 
 
 class StationFeedRepository:
@@ -126,14 +144,33 @@ class StationFeedRepository:
                 )
         return remove_ids
 
+    def housekeeping_candidates(
+        self,
+        *,
+        now: Any | None = None,
+        grace_seconds: int = 0,
+        max_items: int,
+    ) -> list[str]:
+        cutoff_iso = _housekeeping_cutoff_iso(now, grace_seconds)
+        limit = max(0, int(max_items or 0))
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT alert_id, expires_at
+                FROM station_feed_alerts
+                ORDER BY expires_at DESC, updated_at DESC, alert_id DESC
+                """
+            ).fetchall()
+        return _housekeeping_candidate_ids(rows, cutoff_iso=cutoff_iso, limit=limit)
+
     def prune_expired(self, *, now: Any | None = None, grace_seconds: int = 0) -> int:
         cutoff = _utc_now() if now is None else (now if isinstance(now, dt.datetime) else None)
         if cutoff is None:
             cutoff_iso = _to_utc_iso(now)
         else:
             if cutoff.tzinfo is None:
-                cutoff = cutoff.replace(tzinfo=dt.timezone.utc)
-            cutoff = cutoff.astimezone(dt.timezone.utc) - dt.timedelta(seconds=max(0, int(grace_seconds or 0)))
+                cutoff = cutoff.replace(tzinfo=dt.UTC)
+            cutoff = cutoff.astimezone(dt.UTC) - dt.timedelta(seconds=max(0, int(grace_seconds or 0)))
             cutoff_iso = _to_utc_iso(cutoff)
         with self.db.transaction() as conn:
             cur = conn.execute("DELETE FROM station_feed_alerts WHERE expires_at < ?", (cutoff_iso,))

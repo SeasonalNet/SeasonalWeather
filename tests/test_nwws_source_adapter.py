@@ -834,6 +834,25 @@ def test_real_slixmpp_sender_jid_is_normalized_with_existing_bounds() -> None:
         _wire_from_slixmpp_message(oversized)
 
 
+def test_real_slixmpp_id_only_no_unsupported_stanza_id_fallback(caplog) -> None:
+    # Finding 11: probing the unsupported `stanza_id` interface emitted
+    # "Unknown stanza interface" warnings. Only the standard `id` field
+    # may be read; absent IDs stay None.
+    with_id = Message()
+    with_id["from"] = "NWWS@conference.nwws-oi.weather.gov/diagnostic"
+    with_id["type"] = "groupchat"
+    with_id["body"] = PRODUCT
+    with_id["id"] = "msg-001"
+    assert _wire_from_slixmpp_message(with_id).stanza_id == "msg-001"
+
+    without_id = Message()
+    without_id["from"] = "NWWS@conference.nwws-oi.weather.gov/diagnostic"
+    without_id["type"] = "groupchat"
+    without_id["body"] = PRODUCT
+    assert _wire_from_slixmpp_message(without_id).stanza_id is None
+    assert not any("Unknown stanza interface" in record.message for record in caplog.records)
+
+
 def test_fixture_replay_and_slixmpp_normalization_have_duplicate_parity() -> None:
     valid = _fixture("nwws_duplicate.json")
     slix_envelope = normalize_nwws_message(_wire_from_slixmpp_message(valid))

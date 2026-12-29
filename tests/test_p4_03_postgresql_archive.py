@@ -17,7 +17,11 @@ from seasonalweather.database.postgresql_archive import (
     ArchiveTable,
     PostgresArchiveRepository,
 )
-from seasonalweather.database.postgresql_migrations import POSTGRES_MIGRATIONS, PostgresMigrationRunner
+from seasonalweather.database.postgresql_migrations import (
+    POSTGRES_MIGRATIONS,
+    MigrationHistoryError,
+    PostgresMigrationRunner,
+)
 
 
 class _Connection:
@@ -25,6 +29,8 @@ class _Connection:
         self.calls: list[tuple[str, tuple[object, ...] | None]] = []
         self.events: list[str] = []
         self.row: tuple[object, ...] | None = None
+        self.tables: set[str] = set()
+        self.metadata: list[tuple[object, ...]] = []
         self.fail_insert = False
 
     def execute(self, operation: str, parameters: Sequence[object] | None = None) -> SimpleNamespace:
@@ -33,6 +39,17 @@ class _Connection:
             raise RuntimeError("insert failed")
         if operation == "SELECT pg_catalog.current_setting('search_path')":
             return SimpleNamespace(fetchall=lambda: [("public",)])
+        if operation.startswith("SELECT version, migration_name, checksum, safety FROM"):
+            return SimpleNamespace(fetchall=lambda: list(self.metadata))
+        if operation.startswith("INSERT INTO") and parameters and len(parameters) == 4:
+            self.metadata.append(tuple(parameters))
+            return SimpleNamespace(fetchall=list)
+        if operation == "SELECT to_regclass(%s) IS NOT NULL":
+            relation = str(parameters[0]) if parameters else ""
+            table = relation.rsplit('"."', 1)[-1].strip('"')
+            return SimpleNamespace(fetchall=lambda: [(table in self.tables,)])
+        if operation.startswith("CREATE TABLE "):
+            self.tables.add(operation.split()[2].strip('"'))
         return SimpleNamespace(fetchone=lambda: self.row, fetchall=list)
 
     def commit(self) -> None:
@@ -90,6 +107,17 @@ def test_migration_registers_every_archive_table_in_configured_schema() -> None:
     assert len(POSTGRES_MIGRATIONS[1].checksum) == 64
     assert len(POSTGRES_MIGRATIONS[2].checksum) == 64
     assert connection.events == ["commit", "close"]
+
+
+def test_applied_archive_metadata_with_missing_relation_fails_closed() -> None:
+    connection = _Connection()
+    runner = PostgresMigrationRunner(configuration=_CONFIG, network=_NET, connector=connection)
+    runner.apply_pending()
+    connection.tables.remove(ArchiveTable.OBSERVATION_SAMPLES.value)
+
+    with pytest.raises(MigrationHistoryError, match="observation_samples is missing"):
+        runner.apply_pending()
+    assert connection.events[-2:] == ["rollback", "close"]
 
 
 @pytest.mark.parametrize("origin", [ArchiveOrigin.HISTORICAL_IMPORT, ArchiveOrigin.LEGACY_IMPORT])

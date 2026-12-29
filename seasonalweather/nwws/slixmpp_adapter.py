@@ -13,7 +13,7 @@ import datetime as dt
 import inspect
 import logging
 import ssl
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
 import slixmpp
@@ -582,9 +582,13 @@ def _wire_from_slixmpp_message(message: Any) -> NwwsWireMessage:
     message_type = _bounded_message_field(message, "type", 32).strip() or "normal"
     body = _bounded_message_field(message, "body", _MAX_STANZA_TEXT_BYTES)
     sender = _bounded_message_field(message, "from", 256).strip() or None
-    stanza_id = (
-        _bounded_message_field(message, "id", 128) or _bounded_message_field(message, "stanza_id", 128)
-    ).strip() or None
+    # Only the standard stanza `id` interface is supported by Slixmpp
+    # Message objects; probing `stanza_id` emits an unsupported-interface
+    # warning. Plain Mapping fixtures may still carry `stanza_id` as a
+    # dict key, where probing it is safe. Optional IDs stay None when absent.
+    stanza_id = _bounded_message_field(message, "id", 128).strip() or None
+    if stanza_id is None and isinstance(message, Mapping):
+        stanza_id = _bounded_message_field(message, "stanza_id", 128).strip() or None
     payload, delayed_delivery_at = _bounded_wire_fields(getattr(message, "xml", None))
     # stanza fields are returned by the bounded helper above
     return NwwsWireMessage(

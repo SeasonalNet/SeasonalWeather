@@ -3,11 +3,14 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
 from ..alerts.active import ActiveAlert
 from ..same.locations import is_national_same_location, is_national_scope_event_code
+from .alert_delivery import AlertInterrupt
+from .station_feed_runtime import note_ipaws as _station_feed_note_ipaws
 from .formatters import FormatterSubsystem
 
 log = logging.getLogger("seasonalweather")
@@ -189,6 +192,47 @@ class IpawsRuntime:
                     same_locations=same_locs if same_locs else None,
                 )
 
+            alert = ActiveAlert(
+                id=f"IPAWS:{(ev.identifier or '').strip()}",
+                source="IPAWS",
+                event=event_label,
+                code=event_code,
+                vtec=[],
+                headline=str(ev.headline or event_label),
+                script_text=script,
+                audio_path=None,
+                expires=(ev.expires or "").strip() or (dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)).isoformat(),
+                issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
+                same_locs=same_locs or same_locs_raw,
+                cycle_only=False,
+            )
+            delivery = getattr(host, "alert_delivery", None)
+            if delivery is not None and not delivery.accept(
+                alert,
+                AlertInterrupt(
+                    source="ipaws-full",
+                    key=f"{(ev.identifier or '').strip()}|{(ev.sent or '').strip()}",
+                    full=True,
+                    meta=meta,
+                    event_code=dummy.product_type,
+                    same_locations=tuple(same_locs or host.cfg.service_area.same_fips_all),
+                    dedupe_keys=tuple(keys),
+                ),
+            ):
+                return
+            try:
+                if delivery is None:
+                    host.alert_tracker.add_or_update(alert)
+                host._remove_shadowed_ern_state(
+                    code=event_code, same_locs=same_locs or same_locs_raw, reason=f"ipaws-full:{ev.identifier}"
+                )
+            except Exception:
+                log.exception("AlertTracker: failed to accept IPAWS FULL code=%s", event_code)
+
+            if delivery is not None:
+                _station_feed_note_ipaws(ev, mode="FULL", same_locations=same_locs or same_locs_raw, out_wav="")
+                return
+
             out_wav = await host._render_and_push_interrupt_audio(
                 source="ipaws-full",
                 full=True,
@@ -212,37 +256,18 @@ class IpawsRuntime:
 
             # AlertTracker -- expire based on CAP expires field (no VTEC on civil alerts).
             try:
-                tracker_id = f"IPAWS:{(ev.identifier or '').strip()}"
-                expires_iso = (ev.expires or "").strip() or (
-                    dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)
-                ).isoformat()
-                alert_entry = ActiveAlert(
-                    id=tracker_id,
-                    source="IPAWS",
-                    event=event_label,
-                    code=event_code,
-                    vtec=[],
-                    headline=str(ev.headline or event_label),
-                    script_text=script,
-                    audio_path=str(out_wav),
-                    expires=expires_iso,
-                    issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
-                    same_locs=same_locs or same_locs_raw,
-                    cycle_only=False,
-                    watch_number=None,
-                )
-                host.alert_tracker.add_or_update(alert_entry)
-                host.alert_tracker.mark_aired(tracker_id)
+                host.alert_tracker.add_or_update(replace(alert, audio_path=str(out_wav)))
+                host.alert_tracker.mark_aired(alert.id)
                 host._remove_shadowed_ern_state(
                     code=event_code,
                     same_locs=same_locs or same_locs_raw,
-                    reason=f"ipaws-full:{tracker_id}",
+                    reason=f"ipaws-full:{alert.id}",
                 )
                 log.info(
                     "AlertTracker: registered IPAWS FULL id=%s code=%s expires=%s",
-                    tracker_id,
+                    alert.id,
                     event_code,
-                    expires_iso,
+                    alert.expires,
                 )
             except Exception:
                 log.exception("AlertTracker: failed to register IPAWS FULL code=%s", event_code)
@@ -254,6 +279,13 @@ class IpawsRuntime:
                 ev.identifier,
                 ev.sender_name_clean or ev.sender_name_raw or "",
                 out_wav,
+            )
+            _station_feed_note_ipaws(
+                ev,
+                mode="FULL",
+                same_locations=same_locs or same_locs_raw,
+                out_wav=str(out_wav),
+                delivery_state="delivered",
             )
             host.discord.alert_aired(
                 code=event_code,
@@ -321,6 +353,47 @@ class IpawsRuntime:
             async def _render_ipaws_voice():
                 return await host.audio_originator.render_voice_only_audio(script, prefix="ipawsvoice")
 
+            alert = ActiveAlert(
+                id=f"IPAWS:{(ev.identifier or '').strip()}",
+                source="IPAWS",
+                event=event_label,
+                code=event_code,
+                vtec=[],
+                headline=str(ev.headline or event_label),
+                script_text=script,
+                audio_path=None,
+                expires=(ev.expires or "").strip() or (dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)).isoformat(),
+                issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
+                same_locs=same_locs or same_locs_raw,
+                cycle_only=True,
+            )
+            delivery = getattr(host, "alert_delivery", None)
+            if delivery is not None and not delivery.accept(
+                alert,
+                AlertInterrupt(
+                    source="ipaws-voice",
+                    key=f"{(ev.identifier or '').strip()}|{(ev.sent or '').strip()}",
+                    full=False,
+                    meta=meta,
+                    event_code=event_code,
+                    same_locations=tuple(same_locs or ()),
+                    dedupe_keys=tuple(keys),
+                ),
+            ):
+                return
+            try:
+                if delivery is None:
+                    host.alert_tracker.add_or_update(alert)
+                host._remove_shadowed_ern_state(
+                    code=event_code, same_locs=same_locs or same_locs_raw, reason=f"ipaws-voice:{ev.identifier}"
+                )
+            except Exception:
+                log.exception("AlertTracker: failed to accept IPAWS VOICE code=%s", event_code)
+
+            if delivery is not None:
+                _station_feed_note_ipaws(ev, mode="VOICE", same_locations=same_locs or same_locs_raw, out_wav="")
+                return
+
             out_wav = await host._render_and_push_interrupt_audio(
                 source="ipaws-voice",
                 full=False,
@@ -332,37 +405,18 @@ class IpawsRuntime:
             host._schedule_cycle_refill("post-ipaws-voice")
 
             try:
-                tracker_id = f"IPAWS:{(ev.identifier or '').strip()}"
-                expires_iso = (ev.expires or "").strip() or (
-                    dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)
-                ).isoformat()
-                alert_entry = ActiveAlert(
-                    id=tracker_id,
-                    source="IPAWS",
-                    event=event_label,
-                    code=event_code,
-                    vtec=[],
-                    headline=str(ev.headline or event_label),
-                    script_text=script,
-                    audio_path=str(out_wav),
-                    expires=expires_iso,
-                    issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
-                    same_locs=same_locs or same_locs_raw,
-                    cycle_only=True,
-                    watch_number=None,
-                )
-                host.alert_tracker.add_or_update(alert_entry)
-                host.alert_tracker.mark_aired(tracker_id)
+                host.alert_tracker.add_or_update(replace(alert, audio_path=str(out_wav)))
+                host.alert_tracker.mark_aired(alert.id)
                 host._remove_shadowed_ern_state(
                     code=event_code,
                     same_locs=same_locs or same_locs_raw,
-                    reason=f"ipaws-voice:{tracker_id}",
+                    reason=f"ipaws-voice:{alert.id}",
                 )
                 log.info(
                     "AlertTracker: registered IPAWS VOICE id=%s code=%s expires=%s",
-                    tracker_id,
+                    alert.id,
                     event_code,
-                    expires_iso,
+                    alert.expires,
                 )
             except Exception:
                 log.exception("AlertTracker: failed to register IPAWS VOICE code=%s", event_code)
@@ -373,6 +427,13 @@ class IpawsRuntime:
                 event_label,
                 ev.identifier,
                 out_wav,
+            )
+            _station_feed_note_ipaws(
+                ev,
+                mode="VOICE",
+                same_locations=same_locs or same_locs_raw,
+                out_wav=str(out_wav),
+                delivery_state="delivered",
             )
             host.discord.alert_aired(
                 code=event_code,

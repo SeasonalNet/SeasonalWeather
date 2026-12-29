@@ -20,6 +20,7 @@ from ..artifacts.composition import build_controller_artifact_composition
 from ..auth import AuthenticationRepository, AuthenticationService
 from ..broadcast.segment_service import SegmentApplicationService
 from ..broadcast.station_feed_runtime import set_diagnostic_sink as set_station_feed_diagnostic_sink
+from ..broadcast.station_feed_runtime import set_maintenance as set_station_feed_maintenance
 from ..build_metadata import BuildInfo, current_build_info
 from ..build_metadata.compatibility import BuildCompatibilityError, ensure_runtime_compatibility
 from ..capabilities.service import CapabilitySchedulerService, declared_capability_names
@@ -49,6 +50,7 @@ from ..job_store import (
     JobRepository,
     JobScheduler,
 )
+from ..jobs.maintenance import MaintenanceJobDelegator
 from ..jobs.policies import JobType, QueueClass
 from ..jobs.worker_client import WorkerSynthesisClient
 from ..lifecycle import Lifecycle, LifecycleState, TaskSupervisor
@@ -140,6 +142,11 @@ class _MarkerLifecycleIntegration:
             self.failure = error
             self._failure_event.set()
         self.secondary_failures.retain(event, error)
+
+
+def _maintenance_worker_available(registry: Any) -> bool:
+    now = dt.datetime.now(dt.UTC)
+    return any("maintenance.reconcile.v1" in snapshot.schedulable_capabilities for snapshot in registry.snapshots(now))
 
 
 def _build_job_service(
@@ -685,6 +692,21 @@ async def _run_api_server_impl(
         orch.worker_job_service = job_service
         orch.worker_repository = job_service.repository
         orch.worker_active_root = artifact_composition.transport.paths.active
+        if orch.db_housekeeper is not None:
+            orch.db_housekeeper.bind_maintenance(
+                job_service,
+                configuration_generation=orch.configuration_generation,
+                generation_provider=lambda: orch.configuration_generation,
+                availability_provider=lambda: _maintenance_worker_available(orch.capability_registry),
+            )
+        set_station_feed_maintenance(
+            MaintenanceJobDelegator(
+                job_service=job_service,
+                configuration_generation=orch.configuration_generation,
+                generation_provider=lambda: orch.configuration_generation,
+                availability_provider=lambda: _maintenance_worker_available(orch.capability_registry),
+            )
+        )
         if isinstance(orch.synthesizer, WorkerSynthesisClient):
             orch.synthesizer.bind(
                 job_service=job_service,

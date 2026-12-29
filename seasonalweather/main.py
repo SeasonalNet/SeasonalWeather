@@ -18,10 +18,13 @@ import json
 import logging
 import sys
 import time
+from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
+from .broadcast.alert_delivery import AlertDelivery
 from .build_metadata import BuildInfo, current_build_info
 from .config import AppConfig, load_config
 from .configuration_reload.safe_point import (
@@ -39,6 +42,7 @@ from .configuration_reload.safe_point import (
 from .configuration_reload.safe_point import (
     ActivityRegistry,
 )
+from .database.alerts import AlertStateRepository
 from .database.archive_replication import ArchiveReplication
 from .database.postgresql import PostgresPreflight
 from .database.postgresql_metrics import PostgresMetricsCollector
@@ -51,6 +55,7 @@ from .lifecycle import (
     WorkClass,
 )
 from .lifecycle_records import LifecycleRecordWriter, LifecycleStage
+from .liquidsoap_telnet import InterruptSuperseded, LiquidsoapTelnet
 from .logging_config import setup_logging
 from .nwws.source import NwwsDiagnosticSink, NwwsProductEnvelope, NwwsSource, NwwsSourceAdmissionFence
 
@@ -97,16 +102,17 @@ from .database.station_feed import StationFeedRepository
 from .discord_log import DiscordLogger
 from .health_state import HealthStateMachine
 from .jobs.worker_client import SynthesisClient, WorkerSynthesisClient
-from .liquidsoap_telnet import LiquidsoapTelnet
 from .same.locations import normalize_same_allow_set as _normalize_same_allow_set
 from .same.targeting import SameTargetResolver
 from .tts.audio import wav_duration_seconds
 from .tts.remote_client import RemoteSynthesisClient
 
 if TYPE_CHECKING:
+    from .alerts.active import ActiveAlert
     from .alerts.cap_nws import CapAlertEvent
     from .alerts.ipaws_cap import IpawsCapEvent
     from .broadcast.ern_gwes import ErnSameEvent
+    from .database.alerts import AlertDeliveryRow
     from .observability.metrics import MetricsRegistry
 
 log = logging.getLogger("seasonalweather")
@@ -146,6 +152,17 @@ def _setup_logging(
 
 # _env_* helpers removed — all configuration now flows through AppConfig.
 # Credentials are accessed via cfg.secrets.* (set once in load_config()).
+
+
+def _bind_housekeeping_alert_tracker(housekeeper: DatabaseHousekeeper | None, tracker: AlertTracker) -> None:
+    if housekeeper is not None:
+        housekeeper.bind_alert_tracker(tracker)
+
+
+def _delivery_json_default(value: object) -> object:
+    if isinstance(value, (set, frozenset)):
+        return sorted(map(str, value))
+    return str(value)
 
 
 class Orchestrator:
@@ -337,6 +354,7 @@ class Orchestrator:
         # Survives restarts: active watches/warnings are re-queued as cycle segments.
         _tracker_path = Path(cfg.paths.operational_state_dir) / "alert_state.json"
         self.alert_tracker = AlertTracker(_tracker_path, database=self.database)
+        _bind_housekeeping_alert_tracker(self.db_housekeeper, self.alert_tracker)
 
         # Discord webhook logger (fire-and-forget; starts its drain task in run())
         self.discord = DiscordLogger.from_config(cfg.logs.discord, metrics=metrics)
@@ -350,6 +368,8 @@ class Orchestrator:
             paths=self._paths,
             discord=self.discord,
         )
+        self.alert_delivery = self._build_alert_delivery()
+        self._restore_alert_delivery_keys()
         self.alert_audio = AlertAudioDispatcher(
             admission_check=lambda: self.lifecycle.require(WorkClass.ALERT),
             publication_fence=self.publication_fence,
@@ -449,6 +469,8 @@ class Orchestrator:
         metadata = publication.get("metadata")
         if not isinstance(metadata, dict):
             return
+        if self._observe_alert_output(metadata, publication):
+            return
         insert_id = str(metadata.get("sw_insert_id") or "").strip()
         if insert_id:
             try:
@@ -462,6 +484,25 @@ class Orchestrator:
         key = str(metadata.get("sw_cycle_key") or "").strip()
         if key and key not in {"insert", "alert"}:
             self._mark_segment_aired(key)
+
+    def _observe_alert_output(self, metadata: dict[str, object], publication: dict[str, object]) -> bool:
+        revision = str(metadata.get("sw_alert_revision") or "").strip()
+        if not revision:
+            return False
+        delivery = getattr(self, "alert_delivery", None)
+        if delivery is not None:
+            _ = delivery.observe_output(revision, str(publication.get("artifact_path") or ""))
+        return True
+
+    def _restore_alert_delivery_keys(self) -> None:
+        delivery = self.alert_delivery
+        if delivery is None:
+            return
+        now = dt.datetime.now(dt.UTC).timestamp()
+        self._recent_air_keys.update(
+            (key, (dt.datetime.fromtimestamp(accepted, dt.UTC), ttl))
+            for key, (accepted, ttl) in delivery.repository.recent_delivery_keys(now, self._dedupe_ttl_seconds).items()
+        )
 
     def _cycle_due_inserts(
         self, placement: str, rotation_count: int, focus: bool, now_iso: str | None = None
@@ -726,7 +767,98 @@ class Orchestrator:
         blob = code_u + "|" + ",".join(locs_norm)
         return f"FUNC_FULL:{code_u}:{self._sha1_12(blob)}"
 
-    async def _push_interrupt_audio(self, wav_path, *, meta: dict[str, str] | None = None, full: bool = False) -> None:
+    def _build_alert_delivery(self) -> AlertDelivery | None:
+        if self.database is None:
+            return None
+        return AlertDelivery(
+            AlertStateRepository(self.database),
+            self.alert_tracker,
+            self.audio_originator,
+            self._push_interrupt_audio,
+            self._alert_delivery_policy_revision,
+            self._alert_delivery_output,
+        )
+
+    def _alert_delivery_output(self, delivery: AlertDeliveryRow, alert: ActiveAlert | None, audio_path: str) -> None:
+        payload = delivery.payload
+        event = alert.event if alert is not None else str(payload.get("event", "Alert"))
+        code = alert.code if alert is not None else str(payload.get("code", ""))
+        vtec = alert.vtec if alert is not None else [str(item) for item in payload.get("vtec", [])]
+        source_key = str(payload.get("source", "alert")).lower()
+        source = self._alert_delivery_source(source_key)
+        full = bool(payload.get("full"))
+        self.last_product_desc = f"{source} {event}".strip()
+        if full and code.upper() in self.cfg.policy.toneout_product_types:
+            now = dt.datetime.now(tz=self._tz)
+            self.last_toneout_at = now
+            self.last_heightened_at = now
+            self.heightened_until = now + dt.timedelta(seconds=self.cfg.cycle.min_heightened_seconds)
+            self._update_mode()
+        self._schedule_cycle_refill(f"post-{source_key}-delivery")
+        self._announce_alert_delivery(alert, code, event, source, "full" if full else "voice", vtec)
+        log.info("Alert delivery confirmed on output alert=%s path=%s", delivery.alert_id, audio_path)
+
+    @staticmethod
+    def _alert_delivery_source(source_key: str) -> str:
+        if source_key.startswith("cap"):
+            return "CAP"
+        if source_key.startswith("ipaws"):
+            return "IPAWS"
+        if source_key.startswith("ern"):
+            return "ERN/GWES"
+        return "NWWS-OI"
+
+    def _announce_alert_delivery(
+        self, alert: ActiveAlert | None, code: str, event: str, source: str, mode: str, vtec: list[str]
+    ) -> None:
+        actions = ("CAN", "EXP", "CON", "EXT", "EXA", "EXB")
+        action = next((item for item in actions if any(f".{item}." in raw.upper() for raw in vtec)), None)
+        try:
+            if action in {"CAN", "EXP"}:
+                self.discord.alert_expired(code=code, event=event, vtec_action=action, source=source, vtec=vtec)
+            elif action in {"CON", "EXT", "EXA", "EXB"}:
+                self.discord.alert_updated(code=code, event=event, vtec_action=action, source=source, vtec=vtec)
+            elif alert is not None:
+                self.discord.alert_aired(code=code, event=event, source=source, mode=mode, vtec=vtec)
+        except Exception:
+            log.debug("Discord alert delivery output notice failed", exc_info=True)
+
+    def _alert_delivery_policy_revision(self) -> str:
+        cfg = self.cfg
+        sections = (cfg.policy, cfg.service_area, cfg.cap, cfg.ipaws, cfg.ern, cfg.same, cfg.audio)
+        serialized = json.dumps(
+            [asdict(section) for section in sections], sort_keys=True, default=_delivery_json_default
+        )
+        return hashlib.sha256(serialized.encode()).hexdigest()
+
+    def _send_guarded_interrupt(
+        self, path: Path, *, full: bool, meta: dict[str, str], before_push: Callable[[], bool]
+    ) -> bool:
+        plane = "full_alert" if full else "voice_alert"
+        push = self.telnet.push_full_alert if full else self.telnet.push_voice_alert
+
+        def prepare_send() -> bool:
+            if not before_push():
+                return False
+            self._record_publication(str(path), None, {**meta, "sw_plane": plane})
+            return True
+
+        try:
+            receipt = push(str(path), meta=meta, before_send=prepare_send)
+        except InterruptSuperseded:
+            return False
+        if receipt is None:
+            raise RuntimeError("Liquidsoap interrupt submission has no request acknowledgement")
+        return True
+
+    async def _push_interrupt_audio(
+        self,
+        path,
+        *,
+        meta: dict[str, str] | None = None,
+        full: bool = False,
+        before_push: Callable[[], bool] | None = None,
+    ) -> bool:
         """Push rendered interrupt audio to the proper Liquidsoap priority plane.
 
         FULL alerts preempt both the cycle plane and lower-priority voice updates.
@@ -749,9 +881,13 @@ class Orchestrator:
             except Exception:
                 log.debug("Cycle refill notification after failed interrupt push failed", exc_info=True)
 
+        wav_path = path
         async with self._cycle_lock, self.publication_fence.enter():
             mode = "full" if full else "voice"
-            if full:
+            if before_push is not None:
+                if not self._send_guarded_interrupt(path, full=full, meta=meta or {}, before_push=before_push):
+                    return False
+            elif full:
                 # Do not pre-flush or pre-skip the FULL/VOICE request queues here.
                 # On the Liquidsoap 2.3.x build seen in production, queue control
                 # discovery maps flush to flush_and_skip and exposes skip controls.
@@ -834,6 +970,7 @@ class Orchestrator:
                 log.error(
                     "Liquidsoap does not expose sw.cycle.reset; cycle freshness protection is disabled for this interrupt"
                 )
+            return True
 
     async def _render_and_push_interrupt_audio(
         self,

@@ -80,6 +80,7 @@ def _host(events):
         has_recent_authoritative_match=Mock(return_value=False),
         add_or_update=Mock(),
         mark_aired=Mock(),
+        update_audio_path=Mock(),
     )
     host.discord = SimpleNamespace(alert_aired=Mock())
     host.last_product_desc = ""
@@ -120,21 +121,30 @@ def test_identical_ern_repeat_remains_suppressed_by_dedupe():
     assert host._render_and_push_interrupt_audio.await_count == 1
 
 
-def test_failed_render_releases_ern_reservation():
+def test_failed_render_releases_ern_reservation_and_keeps_acceptance():
     event = _event("WSW", 1)
     host = _host([event])
     host._render_and_push_interrupt_audio.side_effect = [RuntimeError("render failed"), "relay.wav"]
     formatter = SimpleNamespace(ern_relay_script=Mock(return_value="script"))
     runtime = ErnRelayRuntime(host, cast(FormatterSubsystem, cast(object, formatter)))
 
-    with pytest.raises(RuntimeError, match="render failed"):
+    # Acceptance is persisted before rendering, so the failure is logged
+    # (not raised) and the loop moves on; airing is never claimed.
+    with pytest.raises(asyncio.CancelledError):
         asyncio.run(runtime.run())
 
+    assert host.alert_tracker.add_or_update.call_count == 1
+    assert host.alert_tracker.mark_aired.call_count == 0
+    assert host.discord.alert_aired.call_count == 0
+
+    # Dedupe was released, so the same event can air on retry.
     host.ern_queue = _EventQueue([event])
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(runtime.run())
 
     assert host._render_and_push_interrupt_audio.await_count == 2
+    assert host.alert_tracker.mark_aired.call_count == 1
+    assert host.discord.alert_aired.call_count == 1
 
 
 def test_dedupe_reservations_keep_their_source_specific_ttl():

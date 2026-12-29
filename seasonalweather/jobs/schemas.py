@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from enum import StrEnum
-from typing import Self
+from typing import Any, Self
 
 from ..validation.modeling import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -92,12 +92,19 @@ class CycleRegenerationPayloadV1(JobSchema):
 class MaintenanceReconcilePayloadV1(JobSchema):
     target: ReconcileTarget
     cursor_ref: str | None = None
+    descriptor_ref: str | None = None
+    descriptor: dict[str, Any] | None = None
     config_generation: int | None = Field(default=None, ge=0)
 
     @field_validator("cursor_ref")
     @classmethod
     def validate_cursor(cls, value: str | None) -> str | None:
         return _validate_ref(value, "cursor_ref") if value is not None else None
+
+    @field_validator("descriptor_ref")
+    @classmethod
+    def validate_descriptor(cls, value: str | None) -> str | None:
+        return _validate_ref(value, "descriptor_ref") if value is not None else None
 
 
 class ConfigValidationPayloadV1(JobSchema):
@@ -157,12 +164,18 @@ class ReconcileResultV1(JobSchema):
     target: ReconcileTarget
     inspected_count: int = Field(ge=0, le=1_000_000)
     changed_count: int = Field(ge=0, le=1_000_000)
+    changed_refs: list[str] = Field(default_factory=list, max_length=10_000)
     continuation_ref: str | None = None
 
     @field_validator("continuation_ref")
     @classmethod
     def validate_continuation(cls, value: str | None) -> str | None:
         return _validate_ref(value, "continuation_ref") if value is not None else None
+
+    @field_validator("changed_refs")
+    @classmethod
+    def validate_changed_refs(cls, values: list[str]) -> list[str]:
+        return [_validate_ref(value, "changed_ref") for value in values]
 
     @model_validator(mode="after")
     def validate_counts(self) -> Self:

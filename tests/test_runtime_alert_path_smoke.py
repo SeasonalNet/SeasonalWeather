@@ -2,7 +2,6 @@ import asyncio
 import wave
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Protocol, cast
 
 import pytest
@@ -318,6 +317,25 @@ def test_cap_full_runtime_path_smoke(tmp_path, monkeypatch):
     assert orch.telnet.ops == ["push_full", "reset_cycle_safe"]
     assert orch.conductor.interrupt_calls == [(0.25, "full-interrupt")]
     assert any(kind == "aired" for kind, _payload in orch.discord.calls)
+
+
+def test_cap_full_render_failure_keeps_acceptance(tmp_path, monkeypatch):
+    orch = _orchestrator(tmp_path, monkeypatch)
+
+    async def _fail(*_args, **_kwargs):
+        raise RuntimeError("render failed")
+
+    raw = cast(object, orch)
+    monkeypatch.setattr(raw, "_render_and_push_interrupt_audio", _fail)
+
+    with pytest.raises(RuntimeError, match="render failed"):
+        asyncio.run(orch.cap_runtime.air_full(_cap_event()))
+
+    # Acceptance persisted before rendering; airing never claimed.
+    tracker = vars(raw)["alert_tracker"]
+    assert tracker._alerts
+    assert all(entry.audio_path is None for entry in tracker._alerts.values())
+    assert not any(kind == "aired" for kind, _payload in orch.discord.calls)
 
 
 def test_cap_voice_runtime_path_smoke(tmp_path, monkeypatch):

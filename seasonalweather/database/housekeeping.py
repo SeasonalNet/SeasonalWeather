@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import hashlib
 import json
 import logging
 from collections.abc import Callable, Mapping
@@ -9,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from ..diagnostics.bindings import FOUNDATION_CODES
+from ..jobs.maintenance import MaintenanceJobDelegator
+from ..jobs.schemas import ReconcileTarget
 from .assets import AudioAssetRepository
 from .commands import CommandRepository
 from .core import SeasonalDatabase
@@ -19,6 +22,8 @@ log = logging.getLogger("seasonalweather.database.housekeeping")
 
 # Generated audio prefixes used by SeasonalWeather's render paths.  Files that
 # do not match one of these patterns are left alone unless they live in tmp/.
+_MAX_MAINTENANCE_RECORDS = 10_000
+
 _GENERATED_AUDIO_GLOBS = (
     "alert_*.wav",
     "api_audio_alert_*.wav",
@@ -76,6 +81,32 @@ class DatabaseHousekeeper:
         self._uploads_dir = Path(artifact_root) / "api" / "uploads"
         self._audio_dir = Path(cfg.paths.audio_dir)
         self._tmp_dir = Path(temporary_root) / "seasonalweather" if temporary_root else Path(cfg.paths.work_dir) / "tmp"
+        self._maintenance: MaintenanceJobDelegator | None = None
+        self._alert_tracker: Any | None = None
+
+    def bind_maintenance(
+        self,
+        job_service: object,
+        *,
+        configuration_generation: int = 0,
+        generation_provider: Callable[[], int] | None = None,
+        availability_provider: Callable[[], bool] | None = None,
+    ) -> None:
+        self._maintenance = MaintenanceJobDelegator(
+            job_service=job_service,
+            configuration_generation=configuration_generation,
+            generation_provider=generation_provider,
+            availability_provider=availability_provider,
+        )
+
+    def bind_alert_tracker(self, alert_tracker: object) -> None:
+        self._alert_tracker = alert_tracker
+
+    def _available_maintenance(self) -> MaintenanceJobDelegator | None:
+        maintenance = self._maintenance
+        if maintenance is None or not maintenance.available():
+            return None
+        return maintenance
 
     def stop(self) -> None:
         self._stop.set()
@@ -144,7 +175,15 @@ class DatabaseHousekeeper:
                         publication_snapshot = await asyncio.to_thread(self._publication_probe, request_ids)
                     except Exception:
                         log.exception("database housekeeping: failed to probe Liquidsoap publication")
-                stats = self._run_once(publication_snapshot)
+                cycle_refs = await self._delegate_cycle_reconciliation()
+                active_refs = await self._delegate_active_alerts()
+                audio_refs = await self._delegate_audio_housekeeping()
+                stats = self._run_once(
+                    publication_snapshot,
+                    cycle_refs=cycle_refs,
+                    active_refs=active_refs,
+                    audio_refs=audio_refs,
+                )
                 if any(v for v in stats.values()):
                     log.info("Database housekeeping: %s", ", ".join(f"{k}={v}" for k, v in sorted(stats.items()) if v))
                 if stats.get("segment_placeholders_marked", 0):
@@ -189,17 +228,82 @@ class DatabaseHousekeeper:
         )
         return self._run_once(publication_snapshot)
 
-    def _run_once(self, publication_snapshot: Mapping[str, object] | None) -> dict[str, int]:
+    async def _delegate_cycle_reconciliation(self) -> set[str] | None:
+        maintenance = self._available_maintenance()
+        if maintenance is None:
+            return None
+        try:
+            entries = self._segments.load_entries()[:_MAX_MAINTENANCE_RECORDS]
+            records = [
+                {
+                    "record_ref": str(entry.get("segment_key") or entry.get("key") or "segment_unknown"),
+                    "changed": not bool(entry.get("is_placeholder", False))
+                    and (
+                        not str(entry.get("audio_path") or "").strip()
+                        or not Path(str(entry.get("audio_path"))).exists()
+                    ),
+                }
+                for entry in entries
+            ]
+            result = await maintenance.reconcile(target=ReconcileTarget.CYCLE_SEGMENTS, records=records)
+            return set(result.changed_refs) if result is not None else set()
+        except Exception:
+            log.exception("database housekeeping: cycle maintenance delegation failed; using local reconciliation")
+            return None
+
+    async def _delegate_active_alerts(self) -> set[str] | None:
+        maintenance = self._available_maintenance()
+        if maintenance is None or self._alert_tracker is None:
+            return None
+        now = _utc_now()
+        alert_ids = self._alert_tracker.expired_ids(now)[:_MAX_MAINTENANCE_RECORDS]
+        records = [{"record_ref": self._opaque_ref("alert", alert_id), "changed": True} for alert_id in alert_ids]
+        try:
+            result = await maintenance.reconcile(target=ReconcileTarget.ACTIVE_ALERTS, records=records)
+            return set(result.changed_refs) if result is not None else set()
+        except Exception:
+            log.exception("database housekeeping: active-alert maintenance delegation failed; using local purge")
+            return None
+
+    async def _delegate_audio_housekeeping(self) -> set[str] | None:
+        maintenance = self._available_maintenance()
+        if maintenance is None:
+            return None
+        try:
+            now = _utc_now()
+            candidates = self._generated_audio_housekeeping_candidates(now)[:_MAX_MAINTENANCE_RECORDS]
+            records = [{"record_ref": self._opaque_ref("audio", str(path)), "changed": True} for path in candidates]
+            result = await maintenance.reconcile(target=ReconcileTarget.AUDIO_HOUSEKEEPING, records=records)
+            return set(result.changed_refs) if result is not None else set()
+        except Exception:
+            log.exception("database housekeeping: audio maintenance delegation failed; using local cleanup")
+            return None
+
+    @staticmethod
+    def _opaque_ref(namespace: str, value: str) -> str:
+        return f"{namespace}_{hashlib.sha256(value.encode()).hexdigest()[:32]}"
+
+    def _run_once(
+        self,
+        publication_snapshot: Mapping[str, object] | None,
+        *,
+        cycle_refs: set[str] | None = None,
+        active_refs: set[str] | None = None,
+        audio_refs: set[str] | None = None,
+    ) -> dict[str, int]:
         now = _utc_now()
         stats: dict[str, int] = {}
         stats["publications_reconciled"] = self._reconcile_publications(now, publication_snapshot)
         stats["api_commands_pruned"] = self._prune_api_commands(now)
         asset_stats = self._prune_audio_assets(now)
         stats.update(asset_stats)
-        generated_stats = self._cleanup_generated_audio(now)
+        if active_refs is not None and self._alert_tracker is not None:
+            alert_ids = self._alert_ids_for_refs(active_refs, now)
+            stats["active_alerts_purged"] = self._alert_tracker.purge_expired(now, alert_ids=alert_ids)
+        generated_stats = self._cleanup_generated_audio(now, allowed_refs=audio_refs)
         stats.update(generated_stats)
         stats["tmp_files_deleted"] = self._cleanup_tmp_directory(now)
-        stats["segment_placeholders_marked"] = self._reconcile_segments()
+        stats["segment_placeholders_marked"] = self._reconcile_segments(allowed_refs=cycle_refs)
         if self._wal_checkpoint_enabled():
             stats["wal_checkpointed"] = self._wal_checkpoint()
         return stats
@@ -285,7 +389,35 @@ class DatabaseHousekeeper:
                 deleted += 1 if _safe_unlink(tmp_path) else 0
         return deleted
 
-    def _cleanup_generated_audio(self, now: dt.datetime) -> dict[str, int]:
+    def _generated_audio_housekeeping_candidates(self, now: dt.datetime) -> list[Path]:
+        if not self._audio_dir.exists():
+            return []
+        try:
+            keep_paths = self._protected_audio_paths(now)
+        except Exception:
+            log.exception("database housekeeping: failed to load protected audio paths")
+            return []
+        cutoff_ts = (now - dt.timedelta(seconds=self._generated_audio_retention_seconds())).timestamp()
+        candidates: list[Path] = []
+        for path in self._generated_audio_candidates():
+            if self._path_key(path) in keep_paths:
+                continue
+            try:
+                if path.stat().st_mtime <= cutoff_ts:
+                    candidates.append(path)
+            except (FileNotFoundError, OSError):
+                continue
+        return candidates
+
+    def _audio_candidate_allowed(self, wav_path: Path, allowed_refs: set[str] | None) -> bool:
+        return allowed_refs is None or self._opaque_ref("audio", str(wav_path)) in allowed_refs
+
+    def _cleanup_generated_audio(
+        self,
+        now: dt.datetime,
+        *,
+        allowed_refs: set[str] | None = None,
+    ) -> dict[str, int]:
         if not self._audio_dir.exists():
             return {"generated_audio_deleted": 0, "generated_audio_bytes_deleted": 0}
 
@@ -313,7 +445,7 @@ class DatabaseHousekeeper:
                 log.exception("database housekeeping: failed to stat generated audio %s", wav_path)
                 continue
             size = int(st.st_size)
-            if st.st_mtime <= cutoff_ts:
+            if st.st_mtime <= cutoff_ts and self._audio_candidate_allowed(wav_path, allowed_refs):
                 if _safe_unlink(wav_path):
                     deleted += 1
                     bytes_deleted += size
@@ -427,26 +559,36 @@ class DatabaseHousekeeper:
     def _path_key(path: Path) -> str:
         return str(path.expanduser().absolute())
 
-    def _reconcile_segments(self) -> int:
+    @staticmethod
+    def _reconcile_segment_entry(entry: dict[str, Any]) -> bool:
+        audio_path = str(entry.get("audio_path") or "").strip()
+        needs_placeholder = (not audio_path or not Path(audio_path).exists()) and not bool(
+            entry.get("is_placeholder", False)
+        )
+        if not needs_placeholder:
+            return False
+        entry["is_placeholder"] = True
+        entry["duration_s"] = 0.0
+        entry["last_updated_ts"] = 0.0
+        return True
+
+    def _reconcile_segments(self, *, allowed_refs: set[str] | None = None) -> int:
         entries = self._segments.load_entries()
         changed = 0
         for entry in entries:
-            audio_path = str(entry.get("audio_path") or "").strip()
-            if not audio_path:
-                if not bool(entry.get("is_placeholder", False)):
-                    entry["is_placeholder"] = True
-                    entry["duration_s"] = 0.0
-                    entry["last_updated_ts"] = 0.0
-                    changed += 1
-                continue
-            if not Path(audio_path).exists() and not bool(entry.get("is_placeholder", False)):
-                entry["is_placeholder"] = True
-                entry["duration_s"] = 0.0
-                entry["last_updated_ts"] = 0.0
-                changed += 1
+            entry_ref = str(entry.get("segment_key") or entry.get("key") or "segment_unknown")
+            if allowed_refs is None or entry_ref in allowed_refs:
+                changed += int(self._reconcile_segment_entry(entry))
         if changed:
             self._segments.replace_entries(entries)
         return changed
+
+    def _alert_ids_for_refs(self, refs: set[str], now: dt.datetime) -> list[str]:
+        if not refs or self._alert_tracker is None:
+            return []
+        return [
+            alert_id for alert_id in self._alert_tracker.expired_ids(now) if self._opaque_ref("alert", alert_id) in refs
+        ]
 
     def _wal_checkpoint(self) -> int:
         try:

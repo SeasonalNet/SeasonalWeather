@@ -14,11 +14,12 @@ from pathlib import Path
 from ..build_metadata import current_build_info
 from ..build_metadata.compatibility import BuildCompatibilityError, ensure_runtime_compatibility
 from ..diagnostics.bindings import FOUNDATION_CODES
+from ..jobs.policies import JobType
 from ..logging_config import setup_logging
 from ..secret_files import SecretFileError, merge_secret_files
 from ..swwp.worker import WorkerSession
 from .handlers import HandlerRegistry
-from .profiles import WorkerProfile, registration_for_profile, worker_id_from_environment
+from .profiles import WorkerProfile, profile_spec, registration_for_profile, worker_id_from_environment
 from .runtime import WorkerRuntime
 from .transport import WebSocketWorkerTransport
 
@@ -125,6 +126,20 @@ async def _run_worker(runtime: WorkerRuntime) -> None:
             await asyncio.gather(*stop_tasks, return_exceptions=True)
 
 
+def _handler_capabilities(profile: WorkerProfile, executable: frozenset[JobType]) -> frozenset[str]:
+    capability_by_job = {
+        JobType.MAINTENANCE_RECONCILE: "maintenance.reconcile.v1",
+        JobType.TTS_SYNTHESIZE: "tts.synthesis.v1",
+        JobType.ALERT_ARTIFACT_GENERATE: "audio.alert_artifact.v1",
+    }
+    capabilities = profile_spec(profile).capabilities
+    return frozenset(
+        capability_by_job[job_type]
+        for job_type in executable
+        if job_type in capability_by_job and capability_by_job[job_type] in capabilities
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     profile = WorkerProfile(args.profile)
@@ -161,9 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         slots=args.slots,
         handler_ready=handlers.ready,
         handler_ready_job_types=handlers.executable_job_types,
-        handler_ready_capabilities=frozenset(
-            {"tts.synthesis.v1", "audio.alert_artifact.v1"} if handlers.executable_job_types else set()
-        ),
+        handler_ready_capabilities=_handler_capabilities(profile, handlers.executable_job_types),
         tts_voice=args.tts_voice,
     )
     session = WorkerSession(

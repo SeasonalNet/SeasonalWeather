@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     1: (
@@ -405,5 +405,19 @@ MIGRATIONS: dict[int, tuple[str, ...]] = {
             payload_json TEXT NOT NULL
         )
         """,
+    ),
+    16: (
+        "ALTER TABLE active_alerts ADD COLUMN delivery_revision TEXT",
+        """
+        CREATE TABLE alert_delivery_intents (
+            revision TEXT PRIMARY KEY,
+            alert_id TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            retry_at REAL NOT NULL,
+            state TEXT NOT NULL DEFAULT 'pending',
+            payload_json TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX idx_alert_delivery_ready ON alert_delivery_intents(state, retry_at)",
     ),
 }

@@ -609,3 +609,27 @@ def test_artifact_publication_receipt_is_metadata_only_and_idempotent(tmp_path: 
         committed_at=None,
     )
     assert replay == receipt
+
+
+def test_pending_candidates_survive_500_terminal_history(tmp_path: Path) -> None:
+    clock, lifecycle, repository, service = _runtime(tmp_path)
+    admitted = [
+        _admit_tts(service, dedupe_key=f"tts:forecast_{index:04d}", content_ref=f"content_{index:04d}")
+        for index in range(501)
+    ]
+    # Simulate 500 terminal history rows (fixture setup only; the query
+    # under test is the real repository's pending filtering).
+    with repository.database.connection() as conn:
+        conn.execute(
+            "UPDATE jobs SET status = 'succeeded' WHERE job_id IN "
+            "(SELECT job_id FROM jobs ORDER BY created_at, job_id LIMIT 500)"
+        )
+    scheduler = _scheduler(repository, lifecycle, clock)
+    candidates = scheduler.pending_candidates()
+    # All admissions share one clock timestamp, so the survivor is
+    # selected by (created_at, job_id) order, not admission order.
+    assert len(candidates) == 1
+    assert candidates[0].job_id in {item.job.job_id for item in admitted}
+    assignment = scheduler.assign(owner="worker_test_0001", capabilities={"tts.synthesis.v1"})
+    assert assignment is not None
+    assert assignment.job.job_id == candidates[0].job_id

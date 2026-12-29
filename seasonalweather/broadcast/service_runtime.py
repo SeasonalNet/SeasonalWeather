@@ -7,6 +7,7 @@ from importlib import import_module
 from typing import Any
 
 from ..database.nws_backfill import recover_nws
+from ..database.postgresql import PostgresPreflightState
 from ..lifecycle_records import LifecycleStage
 from ..nwws.source import (
     NwwsProductEnvelope,
@@ -68,6 +69,11 @@ class _NwwsQueueSink(ProductSink):
         return True
 
 
+def _postgresql_archive_is_available(preflight: Any) -> bool:
+    """Return whether optional PostgreSQL archive writes are qualified."""
+    return getattr(getattr(preflight, "result", None), "state", None) is PostgresPreflightState.AVAILABLE
+
+
 def _build_controller_owned_nwws_source(owner: Any) -> Any:
     """Compose NWWS without coupling it to the global reload generation."""
     return build_nwws_source(
@@ -112,6 +118,7 @@ class SeasonalWeatherServiceRuntime:
         postgresql_preflight = getattr(o, "postgresql_preflight", None)
         if postgresql_preflight is not None:
             await postgresql_preflight.run()
+        postgresql_archive_available = _postgresql_archive_is_available(postgresql_preflight)
 
         await o._wait_for_liquidsoap()
         if o.lifecycle_records is not None:
@@ -166,6 +173,8 @@ class SeasonalWeatherServiceRuntime:
         try:
             _loaded = o.alert_tracker.load()
             _purged = o.alert_tracker.purge_expired()
+            if o.alert_delivery is not None:
+                o._restore_alert_delivery_keys()
             log.info(
                 "AlertTracker: loaded %d entries, purged %d expired on startup",
                 _loaded,
@@ -230,13 +239,18 @@ class SeasonalWeatherServiceRuntime:
             required=False,
         )
         replication = getattr(o, "archive_replication", None)
-        if replication is not None:
+        if replication is not None and postgresql_archive_available:
             supervisor.create_task(
                 replication.run(diagnostic_sink=getattr(o, "database_diagnostic_sink", None)),
                 name="archive_replication",
                 required=False,
             )
+        elif replication is not None:
+            log.warning("PostgreSQL archive replication disabled because preflight did not qualify the archive.")
         o.alert_audio.start_supervised(supervisor)
+        delivery = getattr(o, "alert_delivery", None)
+        if delivery is not None:
+            supervisor.create_task(delivery.run(), name="alert_delivery", required=False, restart_factory=delivery.run)
 
         # CycleConductor + SegmentRefresher own routine cycle scheduling.
         supervisor.create_task(

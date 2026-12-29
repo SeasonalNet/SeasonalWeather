@@ -275,20 +275,28 @@ class CapabilitySchedulerService:
             snapshot = self.registry.snapshot(owner, self.clock())
             if snapshot is None:
                 return None
-            for job in self.durable.scheduler.pending_candidates():
-                result = self._candidate_qualification(job, snapshot, queues, executors)
-                if result is None:
-                    continue
-                assignment = self._reserve_and_acquire(
-                    owner,
-                    snapshot,
-                    job,
-                    result,
-                    queues,
-                    executors,
-                )
-                if assignment is not None:
-                    return assignment
+            # Scan in bounded windows so jobs incompatible with this worker
+            # at the head of the pending queue do not starve later eligible
+            # work. Each window is eligibility-filtered in SQL by
+            # pending_candidates (via list_jobs), never by terminal history.
+            for offset in range(0, 4096, 128):
+                batch = self.durable.scheduler.pending_candidates(limit=128, offset=offset)
+                if not batch:
+                    break
+                for job in batch:
+                    result = self._candidate_qualification(job, snapshot, queues, executors)
+                    if result is None:
+                        continue
+                    assignment = self._reserve_and_acquire(
+                        owner,
+                        snapshot,
+                        job,
+                        result,
+                        queues,
+                        executors,
+                    )
+                    if assignment is not None:
+                        return assignment
             return None
 
     def _candidate_qualification(

@@ -13,6 +13,68 @@ from seasonalweather.broadcast.formatters import FormatterSubsystem
 from seasonalweather.broadcast.ipaws_runtime import IpawsRuntime
 
 
+def test_ipaws_render_failure_keeps_acceptance_and_releases_dedupe() -> None:
+    import datetime as dt
+    from unittest.mock import AsyncMock, Mock
+
+    ev = SimpleNamespace(
+        event_code="EAT",
+        event="Evacuation",
+        identifier="eat-1",
+        sent="2026-08-27T12:00:00Z",
+        expires="2026-08-27T14:00:00Z",
+        headline="Evacuation",
+        same_fips=["024033"],
+        sender_name_clean="FEMA",
+        sender_name_raw="FEMA",
+    )
+    reserved: set[str] = set()
+
+    async def reserve(keys, *, ttl_seconds=60):
+        if any(k in reserved for k in keys):
+            return False, "duplicate"
+        reserved.update(keys)
+        return True, None
+
+    async def release(keys):
+        reserved.difference_update(keys)
+
+    host = SimpleNamespace(
+        _tz=dt.UTC,
+        target_resolver=SimpleNamespace(
+            _filter_same_locations_to_service_area=lambda locations, **_kw: locations,
+        ),
+        _sha1_12=lambda v: "abc123",
+        _dedupe_func_full_key=lambda code, locs: "",
+        _dedupe_reserve=reserve,
+        _dedupe_release=release,
+        _np_alert_title=lambda *_a, **_k: "title",
+        _np_meta=lambda **_k: {},
+        _render_and_push_interrupt_audio=AsyncMock(side_effect=RuntimeError("push failed")),
+        _schedule_cycle_refill=Mock(),
+        _remove_shadowed_ern_state=Mock(),
+        alert_tracker=SimpleNamespace(add_or_update=Mock(), mark_aired=Mock()),
+        discord=SimpleNamespace(alert_aired=Mock()),
+        cfg=SimpleNamespace(
+            policy=SimpleNamespace(toneout_product_types=()),
+            cycle=SimpleNamespace(min_heightened_seconds=60),
+        ),
+    )
+    formatter = SimpleNamespace(ipaws_script=Mock(return_value="script"))
+    runtime = IpawsRuntime(host, cast(FormatterSubsystem, cast(object, formatter)))
+
+    with pytest.raises(RuntimeError, match="push failed"):
+        asyncio.run(runtime.air_full(ev))
+
+    # Accepted before rendering; never claimed aired.
+    assert host.alert_tracker.add_or_update.call_count == 1
+    assert host.alert_tracker.add_or_update.call_args.args[0].audio_path is None
+    assert host.alert_tracker.mark_aired.call_count == 0
+    assert host.discord.alert_aired.call_count == 0
+    # Dedupe released so a retry can air.
+    assert asyncio.run(reserve(["IPAWSFULL:abc123"], ttl_seconds=60)) == (True, None)
+
+
 @pytest.mark.parametrize("event_code", ["DMO", "RWT", "RMT"])
 def test_ipaws_poller_emits_product_types_for_controller_policy(event_code: str) -> None:
     xml = textwrap.dedent(

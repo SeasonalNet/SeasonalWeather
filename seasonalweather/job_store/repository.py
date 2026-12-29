@@ -189,18 +189,40 @@ class JobRepository:
             ).fetchone()
         return self._job(row) if row is not None else None
 
+    def find_committed_synthesis(self, job_type: JobType, dedupe_key: str, generation: int) -> JobRecord | None:
+        with self.database.connection() as conn:
+            row = conn.execute(
+                """SELECT * FROM jobs WHERE job_type = ? AND dedupe_key = ?
+                   AND config_generation = ? AND status = 'succeeded'
+                   ORDER BY finished_at DESC LIMIT 1""",
+                (job_type.value, dedupe_key, generation),
+            ).fetchone()
+        return self._job(row) if row is not None else None
+
     def list_jobs(
         self,
         *,
         statuses: Iterable[JobStatus] | None = None,
         limit: int = 100,
+        offset: int = 0,
     ) -> tuple[JobRecord, ...]:
+        # Filter by status in SQL before applying the limit, so terminal
+        # history cannot exhaust the window and hide newer pending work.
         bounded = max(1, min(int(limit), 500))
-        values = frozenset(status.value for status in statuses or ())
+        values = sorted({status.value for status in statuses or ()})
         with self.database.connection() as conn:
-            rows = conn.execute("SELECT * FROM jobs ORDER BY created_at, job_id LIMIT 500").fetchall()
-        selected = (row for row in rows if row["status"] in values) if values else iter(rows)
-        return tuple(self._job(row) for row in selected)[:bounded]
+            if values:
+                rows = conn.execute(
+                    "SELECT * FROM jobs WHERE status IN (SELECT value FROM json_each(?)) "
+                    "ORDER BY created_at, job_id LIMIT ? OFFSET ?",
+                    (json.dumps(values), bounded, max(0, int(offset))),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM jobs ORDER BY created_at, job_id LIMIT ? OFFSET ?",
+                    (bounded, max(0, int(offset))),
+                ).fetchall()
+        return tuple(self._job(row) for row in rows)
 
     def admit(self, job: JobRecord, *, at: dt.datetime) -> DurableAdmission:
         payload_json, _ = _json_bytes(
@@ -245,20 +267,9 @@ class JobRepository:
         candidates = None if candidate_job_ids is None else frozenset(candidate_job_ids)
         now_iso = _iso(now)
         with self.database.transaction() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM jobs
-                 WHERE status = 'pending'
-                   AND cancel_requested = 0
-                   AND not_before <= ?
-                   AND deadline_at > ?
-                 ORDER BY priority ASC, not_before ASC, created_at ASC, job_id ASC
-                 LIMIT 128
-                """,
-                (now_iso, now_iso),
-            ).fetchall()
-            row = self._select_eligible_assignment(
-                rows,
+            row = self._find_eligible_assignment(
+                conn,
+                now_iso=now_iso,
                 queue_values=queue_values,
                 executor_values=executor_values,
                 available=available,
@@ -1323,6 +1334,43 @@ class JobRepository:
         required = {capability.name for capability in policy_for(row["job_type"]).capabilities if capability.required}
         return required <= available
 
+    def _find_eligible_assignment(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        now_iso: str,
+        queue_values: set[str],
+        executor_values: set[str],
+        available: frozenset[str],
+        candidate_job_ids: frozenset[str] | None,
+    ) -> sqlite3.Row | None:
+        # An incompatible first page must not hide later eligible jobs.
+        for page_offset in range(0, 1024, 128):
+            rows = conn.execute(
+                """
+                SELECT * FROM jobs
+                 WHERE status = 'pending'
+                   AND cancel_requested = 0
+                   AND not_before <= ?
+                   AND deadline_at > ?
+                 ORDER BY priority ASC, not_before ASC, created_at ASC, job_id ASC
+                 LIMIT 128 OFFSET ?
+                """,
+                (now_iso, now_iso, page_offset),
+            ).fetchall()
+            if not rows:
+                break
+            row = self._select_eligible_assignment(
+                rows,
+                queue_values=queue_values,
+                executor_values=executor_values,
+                available=available,
+                candidate_job_ids=candidate_job_ids,
+            )
+            if row is not None:
+                return row
+        return None
+
     def _select_eligible_assignment(
         self,
         rows: Iterable[sqlite3.Row],
@@ -1776,6 +1824,14 @@ class JobRepository:
                 (max(1, min(limit, 256)),),
             ).fetchall()
         return tuple(self._artifact_receipt(row) for row in rows)
+
+    def result_payload(self, job_id: str) -> dict[str, Any] | None:
+        with self.database.connection() as conn:
+            row = conn.execute("SELECT result_json FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+        if row is None or not row["result_json"]:
+            return None
+        value = json.loads(row["result_json"])
+        return value if isinstance(value, dict) else None
 
     def result_commit_receipt(self, job_id: str) -> ResultCommitReceipt | None:
         with self.database.connection() as conn:

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from ..alerts.active import ActiveAlert, _vtec_track_id
 from ..alerts.vtec import VTEC_PARSE_RE as _VTEC_PARSE_RE
 from ..alerts.vtec import toneout_policy as _vtec_toneout_policy
+from .alert_delivery import AlertInterrupt
 from .cap_policy import (
     alert_expires_from_cap,
     alert_tracker_id_for_cap,
@@ -69,6 +71,8 @@ class CapRuntime:
                         list(getattr(ev, "same_fips", None) or [])
                     )
                     o.alert_tracker.remove(alert_tracker_id_for_cap(ev, same_code))
+                    for ref_id in cap_ref_ids:
+                        o.alert_tracker.remove(f"CAP:{ref_id}")
                     o._remove_matching_ipaws_state(
                         code=same_code,
                         same_locs=same_locs,
@@ -163,29 +167,16 @@ class CapRuntime:
         _WATCH_EVENTS = {"Tornado Watch", "Severe Thunderstorm Watch"}
         is_watch = ev_event in _WATCH_EVENTS
 
-        # ---- Determine watch number and kind for TOA/SVA ----
         watch_number: int | None = None
-        watch_kind = "tornado"
         if is_watch:
             for v in vtec:
                 m = _VTEC_PARSE_RE.search(v)
-                if not m:
-                    continue
-                phen = (m.group("phen") or "").upper()
-                sig = (m.group("sig") or "").upper()
-                if sig != "A":
-                    continue
-                if phen == "TO":
-                    watch_kind = "tornado"
-                elif phen == "SV":
-                    watch_kind = "severe"
-                else:
-                    continue
-                try:
-                    watch_number = int(m.group("etn"))
-                except Exception:
-                    pass
-                break
+                if m and (m.group("sig") or "").upper() == "A":
+                    try:
+                        watch_number = int(m.group("etn"))
+                    except (TypeError, ValueError):
+                        log.debug("CAP FULL: unparseable watch number in %s", v)
+                    break
 
         # ---- Route to appropriate script builder ----
         if is_watch:
@@ -244,6 +235,7 @@ class CapRuntime:
             )
             return
 
+        admitted = False
         try:
             dummy = SimpleNamespace(product_type=same_code, awips_id=None, wfo="CAP", raw_text="")
 
@@ -267,6 +259,56 @@ class CapRuntime:
                     script,
                     same_locations=same_locs if same_locs else None,
                 )
+
+            alert = ActiveAlert(
+                id=alert_tracker_id_for_cap(ev, same_code),
+                source="CAP",
+                event=str(ev.event or ""),
+                code=same_code,
+                vtec=vtec,
+                headline=str(ev.headline or ""),
+                script_text=script,
+                audio_path=None,
+                expires=alert_expires_from_cap(ev, vtec, best_expiry_from_vtec=best_expiry_from_vtec),
+                issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
+                same_locs=same_locs,
+                cycle_only=False,
+                watch_number=watch_number,
+            )
+            delivery = getattr(o, "alert_delivery", None)
+            if delivery is not None:
+                accepted = delivery.accept(
+                    alert,
+                    AlertInterrupt(
+                        source="cap-full",
+                        key=f"{(ev.alert_id or '').strip()}|{(ev.sent or '').strip()}",
+                        full=True,
+                        meta=meta,
+                        event_code=dummy.product_type,
+                        same_locations=tuple(same_locs or o.cfg.service_area.same_fips_all),
+                        dedupe_keys=tuple(keys),
+                    ),
+                )
+                admitted = True
+                if not accepted:
+                    return
+            try:
+                if delivery is None:
+                    o.alert_tracker.add_or_update(alert)
+                o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-full:{alert.id}")
+            except Exception:
+                log.exception("AlertTracker: failed to accept CAP FULL event=%s", ev.event)
+            await _station_feed_note_cap(
+                ev,
+                mode="FULL",
+                same_locations=(same_locs if same_locs else same_locs_raw),
+                out_wav="",
+                same_code=same_code,
+                vtec=vtec,
+            )
+
+            if delivery is not None:
+                return
 
             out_wav = await o._render_and_push_interrupt_audio(
                 source="cap-full",
@@ -332,6 +374,7 @@ class CapRuntime:
                 out_wav=str(out_wav),
                 same_code=same_code,
                 vtec=vtec,
+                delivery_state="delivered",
             )
             _discord_audit(
                 o.discord,
@@ -346,48 +389,17 @@ class CapRuntime:
 
             # ---- Register to AlertTracker for active cycle rotation ----
             try:
-                tracker_id = alert_tracker_id_for_cap(ev, same_code)
-                expires_iso = alert_expires_from_cap(ev, vtec, best_expiry_from_vtec=best_expiry_from_vtec)
-                _is_watch = (ev.event or "").strip() in {"Tornado Watch", "Severe Thunderstorm Watch"}
-                _watch_num: int | None = None
-                if _is_watch:
-                    for _v in vtec:
-                        _m = _VTEC_PARSE_RE.search(_v)
-                        if _m and (_m.group("sig") or "").upper() == "A":
-                            try:
-                                _watch_num = int(_m.group("etn"))
-                            except Exception:
-                                pass
-                            break
-                alert_entry = ActiveAlert(
-                    id=tracker_id,
-                    source="CAP",
-                    event=str(ev.event or ""),
-                    code=same_code,
-                    vtec=vtec,
-                    headline=str(ev.headline or ""),
-                    script_text=script,
-                    audio_path=str(out_wav),
-                    expires=expires_iso,
-                    issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
-                    same_locs=same_locs,
-                    cycle_only=False,
-                    watch_number=_watch_num,
-                )
-                o.alert_tracker.add_or_update(alert_entry)
-                o.alert_tracker.mark_aired(tracker_id)
-                o._remove_shadowed_ern_state(
-                    code=same_code,
-                    same_locs=same_locs,
-                    reason=f"cap-full:{tracker_id}",
-                )
+                o.alert_tracker.add_or_update(replace(alert, audio_path=str(out_wav)))
+                o.alert_tracker.mark_aired(alert.id)
+                o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-full:{alert.id}")
                 log.info(
-                    "AlertTracker: registered CAP FULL id=%s event=%s expires=%s", tracker_id, ev.event, expires_iso
+                    "AlertTracker: registered CAP FULL id=%s event=%s expires=%s", alert.id, ev.event, alert.expires
                 )
             except Exception:
                 log.exception("AlertTracker: failed to register CAP FULL event=%s", ev.event)
         except Exception:
-            await o._dedupe_release(keys)
+            if not admitted:
+                await o._dedupe_release(keys)
             raise
 
     async def air_voice(self, ev: CapAlertEvent) -> None:
@@ -435,6 +447,7 @@ class CapRuntime:
             )
             return
 
+        admitted = False
         try:
             event_label = (ev.event or "").strip() or "Weather alert"
             title = o._np_alert_title("cap_update", event=event_label)
@@ -452,6 +465,55 @@ class CapRuntime:
 
             async def _render_cap_voice():
                 return await o.audio_originator.render_voice_only_audio(script, prefix="capvoice")
+
+            alert = ActiveAlert(
+                id=alert_tracker_id_for_cap(ev, same_code),
+                source="CAP",
+                event=str(ev.event or ""),
+                code=same_code,
+                vtec=vtec,
+                headline=str(ev.headline or ""),
+                script_text=script,
+                audio_path=None,
+                expires=alert_expires_from_cap(ev, vtec, best_expiry_from_vtec=best_expiry_from_vtec),
+                issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
+                same_locs=same_locs,
+                cycle_only=True,
+            )
+            delivery = getattr(o, "alert_delivery", None)
+            if delivery is not None:
+                accepted = delivery.accept(
+                    alert,
+                    AlertInterrupt(
+                        source="cap-voice",
+                        key=f"{(ev.alert_id or '').strip()}|{(ev.sent or '').strip()}",
+                        full=False,
+                        meta=meta,
+                        event_code=same_code,
+                        same_locations=tuple(same_locs or ()),
+                        dedupe_keys=tuple(keys),
+                    ),
+                )
+                admitted = True
+                if not accepted:
+                    return
+            try:
+                if delivery is None:
+                    o.alert_tracker.add_or_update(alert)
+                o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-voice:{alert.id}")
+            except Exception:
+                log.exception("AlertTracker: failed to accept CAP VOICE event=%s", ev.event)
+            await _station_feed_note_cap(
+                ev,
+                mode="VOICE",
+                same_locations=(same_locs if same_locs else same_locs_raw),
+                out_wav="",
+                same_code=same_code,
+                vtec=vtec,
+            )
+
+            if delivery is not None:
+                return
 
             out_wav = await o._render_and_push_interrupt_audio(
                 source="cap-voice",
@@ -492,30 +554,9 @@ class CapRuntime:
 
             # Register to AlertTracker (cycle_only → no SAME retone on cycle replay)
             try:
-                vtec_v = cap_vtec_list(ev)
-                tracker_id_v = alert_tracker_id_for_cap(ev, same_code)
-                expires_iso_v = alert_expires_from_cap(ev, vtec_v, best_expiry_from_vtec=best_expiry_from_vtec)
-                _ae = ActiveAlert(
-                    id=tracker_id_v,
-                    source="CAP",
-                    event=str(ev.event or ""),
-                    code=same_code,
-                    vtec=vtec_v,
-                    headline=str(ev.headline or ""),
-                    script_text=script,
-                    audio_path=str(out_wav),
-                    expires=expires_iso_v,
-                    issued=str(ev.sent or dt.datetime.now(dt.UTC).isoformat()),
-                    same_locs=same_locs,
-                    cycle_only=True,
-                )
-                o.alert_tracker.add_or_update(_ae)
-                o.alert_tracker.mark_aired(tracker_id_v)
-                o._remove_shadowed_ern_state(
-                    code=same_code,
-                    same_locs=same_locs,
-                    reason=f"cap-voice:{tracker_id_v}",
-                )
+                o.alert_tracker.add_or_update(replace(alert, audio_path=str(out_wav)))
+                o.alert_tracker.mark_aired(alert.id)
+                o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-voice:{alert.id}")
             except Exception:
                 log.exception("AlertTracker: failed to register CAP VOICE event=%s", ev.event)
             await _station_feed_note_cap(
@@ -525,6 +566,7 @@ class CapRuntime:
                 out_wav=str(out_wav),
                 same_code=same_code,
                 vtec=vtec,
+                delivery_state="delivered",
             )
             _discord_audit(
                 o.discord,
@@ -537,7 +579,8 @@ class CapRuntime:
                 details={"mode": "VOICE", "same_targets": len(same_locs if same_locs else same_locs_raw)},
             )
         except Exception:
-            await o._dedupe_release(keys)
+            if not admitted:
+                await o._dedupe_release(keys)
             raise
 
     async def air_update(self, ev: CapAlertEvent) -> None:
@@ -546,7 +589,6 @@ class CapRuntime:
         Voice-only narration for VTEC CON/EXT/CAN/EXP on already-aired events.
         No SAME tones.  Removes entry from AlertTracker on CAN/EXP.
         """
-        now = dt.datetime.now(tz=o._tz)
         vtec = cap_vtec_list(ev)
         tracks = o._vtec_tracks(vtec)
         vtec_actions = {act for (_t, act) in tracks} if tracks else set()
@@ -570,8 +612,8 @@ class CapRuntime:
                 watch_kind = "tornado" if phen == "TO" else "severe"
                 try:
                     watch_number = int(m.group("etn"))
-                except Exception:
-                    pass
+                except (TypeError, ValueError):
+                    log.debug("CAP update: unparseable watch number in %s", v)
                 break
 
         if is_watch:
@@ -621,6 +663,7 @@ class CapRuntime:
             )
             return
 
+        admitted = False
         try:
             event_label = ev_event or "Weather alert"
             title = o._np_alert_title("cap_update", event=event_label)
@@ -639,6 +682,86 @@ class CapRuntime:
             async def _render_cap_update():
                 return await o.audio_originator.render_voice_only_audio(script, prefix="capupdate")
 
+            tracker_id = alert_tracker_id_for_cap(ev, same_code)
+            terminal = bool(vtec_actions & {"CAN", "EXP"})
+            track_ids = {track_id for v in vtec if (track_id := _vtec_track_id(v))}
+            reason = f"cap-update:{','.join(sorted(vtec_actions))}"
+            delivery = getattr(o, "alert_delivery", None)
+            if delivery is not None:
+                interrupt = AlertInterrupt(
+                    source="cap-update",
+                    key=key_str,
+                    full=False,
+                    meta=meta,
+                    event_code=same_code,
+                    same_locations=tuple(same_locs or ()),
+                    dedupe_keys=tuple(keys),
+                )
+                if terminal:
+                    try:
+                        issued = dt.datetime.fromisoformat(ev.sent or "")
+                    except ValueError:
+                        issued = dt.datetime.now(dt.UTC)
+                    if issued.tzinfo is None:
+                        issued = issued.replace(tzinfo=dt.UTC)
+                    alert = ActiveAlert(
+                        id=tracker_id,
+                        source="CAP",
+                        event=ev_event,
+                        code=same_code,
+                        vtec=[],
+                        headline=str(ev.headline or ""),
+                        script_text=script,
+                        audio_path=None,
+                        expires=(issued + dt.timedelta(minutes=2)).isoformat(),
+                        issued=issued.isoformat(),
+                        same_locs=same_locs,
+                        cycle_only=True,
+                    )
+                    accepted = delivery.accept_terminal(alert, interrupt, track_ids=track_ids)
+                else:
+                    existing = o.alert_tracker.find_by_vtec_track(
+                        tracker_id.removeprefix("CAP:")
+                    ) or o.alert_tracker._alerts.get(tracker_id)
+                    if existing is None:
+                        await o._dedupe_release(keys)
+                        return
+                    alert = replace(
+                        existing,
+                        script_text=script,
+                        expires=alert_expires_from_cap(ev, vtec, best_expiry_from_vtec=best_expiry_from_vtec),
+                    )
+                    accepted = delivery.accept(alert, interrupt)
+                admitted = True
+                if not accepted:
+                    return
+
+            try:
+                if terminal:
+                    if delivery is None and not o.alert_tracker.remove(tracker_id):
+                        o.alert_tracker.remove_by_vtec_tracks(track_ids, reason=reason)
+                    o._remove_matching_ipaws_state(code=same_code, same_locs=same_locs, reason=reason)
+                    o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=reason)
+                elif delivery is None:
+                    existing = o.alert_tracker.find_by_vtec_track(
+                        tracker_id.removeprefix("CAP:")
+                    ) or o.alert_tracker._alerts.get(tracker_id)
+                    if existing:
+                        o.alert_tracker.update_script(existing.id, script)
+            except Exception:
+                log.exception("AlertTracker: failed to accept CAP update event=%s", ev_event)
+            await _station_feed_note_cap(
+                ev,
+                mode="VOICE",
+                same_locations=(same_locs if same_locs else same_locs_raw),
+                out_wav="",
+                same_code=same_code,
+                vtec=vtec,
+            )
+
+            if delivery is not None:
+                return
+
             out_wav = await o._render_and_push_interrupt_audio(
                 source="cap-update",
                 full=False,
@@ -651,16 +774,9 @@ class CapRuntime:
 
             # Update or remove from AlertTracker
             try:
-                tracker_id = alert_tracker_id_for_cap(ev, same_code)
-                if vtec_actions & {"CAN", "EXP"}:
-                    removed = o.alert_tracker.remove(tracker_id)
-                    if not removed:
-                        # Try by VTEC track
-                        track_ids = {_vtec_track_id(v) for v in vtec if _vtec_track_id(v)}
-                        o.alert_tracker.remove_by_vtec_tracks(
-                            track_ids,  # type: ignore[arg-type]
-                            reason=f"cap-update:{','.join(sorted(vtec_actions))}",
-                        )
+                if terminal:
+                    if not o.alert_tracker.remove(tracker_id):
+                        o.alert_tracker.remove_by_vtec_tracks(track_ids, reason=reason)
                     o._remove_matching_ipaws_state(
                         code=same_code,
                         same_locs=same_locs,
@@ -731,6 +847,7 @@ class CapRuntime:
                 out_wav=str(out_wav),
                 same_code=same_code,
                 vtec=vtec,
+                delivery_state="delivered",
             )
             _discord_audit(
                 o.discord,
@@ -743,5 +860,6 @@ class CapRuntime:
                 details={"mode": "VOICE", "actions": sorted(vtec_actions)},
             )
         except Exception:
-            await o._dedupe_release(keys)
+            if not admitted:
+                await o._dedupe_release(keys)
             raise

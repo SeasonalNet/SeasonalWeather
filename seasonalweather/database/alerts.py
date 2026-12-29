@@ -1,32 +1,75 @@
 from __future__ import annotations
 
+import json
+import sqlite3
 from collections.abc import Iterable, Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, cast
 
 from .core import SeasonalDatabase
 from .outbox import append_alert_snapshot
+
+
+def _decode_delivery_payload(raw: object) -> dict[str, object] | None:
+    try:
+        decoded = cast(object, json.loads(str(raw)))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(decoded, dict):
+        return None
+    payload: dict[str, object] = {}
+    for key, value in cast(dict[object, object], decoded).items():
+        if not isinstance(key, str):
+            return None
+        payload[key] = value
+    return payload
+
+
+@dataclass(frozen=True, slots=True)
+class AlertDeliveryRow:
+    revision: str
+    alert_id: str
+    expires_at: float
+    payload: dict[str, object]
 
 
 class AlertStateRepository:
     def __init__(self, db: SeasonalDatabase) -> None:
         self.db = db
 
-    def replace_active_alerts(self, alerts: Iterable[Mapping[str, Any]]) -> None:
+    def replace_active_alerts(
+        self,
+        alerts: Iterable[Mapping[str, Any]],
+        *,
+        delivery: AlertDeliveryRow | None = None,
+        active_tracks: Iterable[str] = (),
+        aired_revision: str | None = None,
+    ) -> bool:
         with self.db.transaction() as conn:
+            if aired_revision is not None:
+                result = conn.execute(
+                    """UPDATE alert_delivery_intents SET state = 'on_air' WHERE revision = ?
+                       AND state IN ('submitting', 'submitted')""",
+                    (aired_revision,),
+                )
+                if int(result.rowcount) != 1:
+                    return False
             conn.execute("DELETE FROM active_alert_vtec")
             conn.execute("DELETE FROM active_alert_same")
             conn.execute("DELETE FROM active_alerts")
             snapshot: list[dict[str, Any]] = []
             for alert in alerts:
                 if self.db.archive_outbox_enabled:
-                    snapshot.append({key: value for key, value in alert.items() if key != "audio_path"})
+                    snapshot.append(
+                        {key: value for key, value in alert.items() if key not in {"audio_path", "delivery_revision"}}
+                    )
                 conn.execute(
                     """
                     INSERT INTO active_alerts (
                         alert_id, source, event, code, headline, script_text, audio_path,
                         expires_at, issued_at, cycle_only, watch_number,
-                        first_aired_at, last_aired_at, airing_count, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        first_aired_at, last_aired_at, airing_count, created_at, updated_at, delivery_revision
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(alert["id"]),
@@ -45,6 +88,7 @@ class AlertStateRepository:
                         int(alert.get("airing_count", 0) or 0),
                         str(alert.get("created_at") or alert.get("issued") or ""),
                         str(alert.get("updated_at") or alert.get("last_aired") or alert.get("issued") or ""),
+                        alert.get("delivery_revision"),
                     ),
                 )
                 for vtec in alert.get("vtec") or []:
@@ -58,8 +102,102 @@ class AlertStateRepository:
                         (str(alert["id"]), str(same_code)),
                     )
 
+            if delivery is not None:
+                conn.execute(
+                    """INSERT INTO alert_delivery_intents (revision, alert_id, expires_at, retry_at, payload_json)
+                       VALUES (?, ?, ?, 0, ?)""",
+                    (delivery.revision, delivery.alert_id, delivery.expires_at, json.dumps(delivery.payload)),
+                )
+            conn.execute(
+                """UPDATE alert_delivery_intents SET state = 'superseded' WHERE state = 'pending'
+                   AND json_extract(payload_json, '$.terminal_tracks') IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM active_alerts a WHERE a.alert_id = alert_delivery_intents.alert_id
+                                   AND a.delivery_revision = alert_delivery_intents.revision)"""
+            )
+            conn.execute(
+                """UPDATE alert_delivery_intents SET state = 'superseded' WHERE state = 'pending'
+                   AND EXISTS (SELECT 1 FROM json_each(payload_json, '$.terminal_tracks') t
+                               JOIN json_each(?) a ON t.value = a.value)""",
+                (json.dumps(sorted(set(active_tracks))),),
+            )
             if self.db.archive_outbox_enabled:
                 append_alert_snapshot(conn, snapshot)
+            return True
+
+    def has_delivery(self, revision: str) -> bool:
+        with self.db.connect() as conn:
+            return (
+                conn.execute("SELECT 1 FROM alert_delivery_intents WHERE revision = ?", (revision,)).fetchone()
+                is not None
+            )
+
+    def next_delivery(self, now: float) -> AlertDeliveryRow | None:
+        with self.db.connect() as conn:
+            row = cast(
+                sqlite3.Row | None,
+                conn.execute(
+                    """SELECT revision, alert_id, expires_at, payload_json FROM alert_delivery_intents
+                       WHERE state = 'pending' AND retry_at <= ? AND expires_at > ?
+                       ORDER BY json_extract(payload_json, '$.full') DESC, retry_at, rowid LIMIT 1""",
+                    (now, now),
+                ).fetchone(),
+            )
+        if row is None:
+            return None
+        payload = _decode_delivery_payload(cast(object, row["payload_json"]))
+        if payload is None:
+            return None
+        return AlertDeliveryRow(
+            str(cast(object, row["revision"])),
+            str(cast(object, row["alert_id"])),
+            float(cast(float, row["expires_at"])),
+            payload,
+        )
+
+    def delivery_by_revision(self, revision: str) -> AlertDeliveryRow | None:
+        with self.db.connect() as conn:
+            row = cast(
+                sqlite3.Row | None,
+                conn.execute(
+                    "SELECT revision, alert_id, expires_at, payload_json FROM alert_delivery_intents WHERE revision = ?",
+                    (revision,),
+                ).fetchone(),
+            )
+        if row is None:
+            return None
+        payload = _decode_delivery_payload(cast(object, row["payload_json"]))
+        try:
+            expires_at = float(cast(float, row["expires_at"]))
+        except (TypeError, ValueError):
+            return None
+        if payload is None:
+            return None
+        return AlertDeliveryRow(
+            str(cast(object, row["revision"])), str(cast(object, row["alert_id"])), expires_at, payload
+        )
+
+    def transition_delivery(self, revision: str, expected: str, state: str, *, retry_at: float = 0) -> bool:
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE alert_delivery_intents SET state = ?, retry_at = ? WHERE revision = ? AND state = ?",
+                (state, retry_at, revision, expected),
+            )
+            return int(cur.rowcount) == 1
+
+    def recent_delivery_keys(self, now: float, default_ttl: float) -> dict[str, tuple[float, float]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """SELECT k.value, json_extract(payload_json, '$.accepted_at') AS accepted,
+                          COALESCE(json_extract(payload_json, '$.dedupe_ttl'), ?) AS ttl
+                   FROM alert_delivery_intents, json_each(payload_json, '$.dedupe_keys') k
+                   WHERE accepted + ttl > ? ORDER BY accepted""",
+                (default_ttl, now),
+            ).fetchall()
+        return {str(row[0]): (float(row[1]), float(row[2])) for row in rows}
+
+    def prune_deliveries(self, now: float) -> None:
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM alert_delivery_intents WHERE expires_at <= ?", (now - 86400,))
 
     def load_active_alerts(self) -> list[dict[str, Any]]:
         with self.db.connect() as conn:
@@ -100,6 +238,7 @@ class AlertStateRepository:
                     "last_aired": row["last_aired_at"],
                     "airing_count": int(row["airing_count"] or 0),
                     "created_at": str(row["created_at"] or "") or None,
+                    "delivery_revision": row["delivery_revision"],
                 }
             )
         return items

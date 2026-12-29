@@ -24,6 +24,7 @@ from ..artifacts.media import WavPolicy, inspect_wav
 from ..artifacts.models import ArtifactClass, ArtifactReference, ArtifactResult
 from ..jobs.contracts import AttemptOutcome
 from ..jobs.policies import FailureCategory, JobType
+from ..jobs.schemas import ReconcileResultV1, ReconcileTarget
 from ..swwp.messages import JobAssignmentPayload
 from .profiles import profile_spec
 
@@ -100,6 +101,138 @@ class ReferenceHandler:
             category=FailureCategory.DEPENDENCY_UNAVAILABLE,
             outcome=AttemptOutcome.RETRYABLE_FAILURE,
         )
+
+
+class MaintenanceReconcileHandler:
+    """Execute bounded, read-only reconciliation computations in the worker.
+
+    The controller supplies an immutable descriptor.  This handler computes
+    findings and counts only; it never opens controller databases, repositories,
+    publication paths, or audio state.  Accepted results remain controller-
+    owned mutations.
+    """
+
+    _MAX_DESCRIPTOR_BYTES = 131_072
+    _MAX_RECORDS = 10_000
+    _MAX_RECORD_BYTES = 16_384
+
+    def __init__(self, *, input_root: Path | None = None) -> None:
+        self.input_root = input_root
+
+    async def execute(self, assignment: JobAssignmentPayload, context: HandlerContext) -> HandlerResult:
+        context.check()
+        payload = assignment.payload
+        try:
+            target = ReconcileTarget(str(payload.get("target", "")))
+        except ValueError as exc:
+            raise WorkerHandlerError(
+                "input_invalid", "maintenance target is unsupported", category=FailureCategory.INVALID_INPUT
+            ) from exc
+
+        descriptor = self._descriptor(payload)
+        if descriptor.get("target", target.value) != target.value:
+            raise WorkerHandlerError("input_identity_mismatch", "maintenance descriptor target is inconsistent")
+        records = descriptor.get("records", ())
+        if not isinstance(records, list) or len(records) > self._MAX_RECORDS:
+            raise WorkerHandlerError(
+                "input_invalid",
+                "maintenance descriptor records exceed configured bounds",
+                category=FailureCategory.INVALID_INPUT,
+            )
+
+        inspected = 0
+        changed = 0
+        changed_refs: list[str] = []
+        for record in records:
+            context.check()
+            if not isinstance(record, dict):
+                raise WorkerHandlerError(
+                    "input_invalid",
+                    "maintenance descriptor record is not an object",
+                    category=FailureCategory.INVALID_INPUT,
+                )
+            if (
+                len(json.dumps(record, separators=(",", ":"), ensure_ascii=True).encode("utf-8"))
+                > self._MAX_RECORD_BYTES
+            ):
+                raise WorkerHandlerError(
+                    "input_invalid",
+                    "maintenance descriptor record exceeds configured bounds",
+                    category=FailureCategory.INVALID_INPUT,
+                )
+            inspected += 1
+            if bool(record.get("changed", record.get("needs_change", False))):
+                changed += 1
+                record_ref = record.get("record_ref")
+                if isinstance(record_ref, str):
+                    changed_refs.append(record_ref)
+
+        result = ReconcileResultV1(
+            target=target,
+            inspected_count=inspected,
+            changed_count=changed,
+            changed_refs=changed_refs,
+            continuation_ref=descriptor.get("continuation_ref"),
+        )
+        context.check()
+        return HandlerResult(result=result.model_dump(mode="json"))
+
+    def _inline_descriptor(self, value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            raise WorkerHandlerError(
+                "input_invalid", "maintenance descriptor is not an object", category=FailureCategory.INVALID_INPUT
+            )
+        raw = json.dumps(value, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        if len(raw) > self._MAX_DESCRIPTOR_BYTES:
+            raise WorkerHandlerError(
+                "input_invalid",
+                "maintenance descriptor exceeds configured bounds",
+                category=FailureCategory.INVALID_INPUT,
+            )
+        return value
+
+    def _file_descriptor(self, descriptor_ref: str) -> dict[str, Any]:
+        if self.input_root is None:
+            raise WorkerHandlerError(
+                "input_resolver_unavailable",
+                "maintenance descriptor storage is unavailable",
+                category=FailureCategory.DEPENDENCY_UNAVAILABLE,
+                outcome=AttemptOutcome.RETRYABLE_FAILURE,
+            )
+        try:
+            raw = (self.input_root / f"{descriptor_ref}.json").read_bytes()
+            if len(raw) > self._MAX_DESCRIPTOR_BYTES:
+                raise ValueError("descriptor too large")
+            value = json.loads(raw)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            raise WorkerHandlerError(
+                "input_resolver_unavailable",
+                "maintenance descriptor could not be resolved",
+                category=FailureCategory.DEPENDENCY_UNAVAILABLE,
+                outcome=AttemptOutcome.RETRYABLE_FAILURE,
+            ) from exc
+        if not isinstance(value, dict) or value.get("descriptor_ref") not in (None, descriptor_ref):
+            raise WorkerHandlerError("input_identity_mismatch", "maintenance descriptor identity is invalid")
+        return value
+
+    def _descriptor(self, payload: dict[str, Any]) -> dict[str, Any]:
+        inline = payload.get("descriptor")
+        if inline is not None:
+            return self._inline_descriptor(inline)
+        descriptor_ref = payload.get("descriptor_ref")
+        if descriptor_ref is None:
+            return {"target": payload.get("target"), "records": []}
+        if (
+            not isinstance(descriptor_ref, str)
+            or not descriptor_ref.startswith("maintenance_")
+            or not descriptor_ref.replace("_", "").isalnum()
+        ):
+            raise WorkerHandlerError(
+                "input_reference_invalid",
+                "maintenance descriptor reference is invalid",
+                category=FailureCategory.INVALID_INPUT,
+            )
+        return self._file_descriptor(descriptor_ref)
 
 
 class LocalTtsHandler:
@@ -285,7 +418,14 @@ class HandlerRegistry:
         input_root: Path | None = None,
     ) -> HandlerRegistry:
         spec = profile_spec(profile)
-        handlers = {job_type: factory(job_type) for job_type in spec.job_types}
+        handlers = {
+            job_type: (
+                MaintenanceReconcileHandler(input_root=input_root)
+                if job_type is JobType.MAINTENANCE_RECONCILE and factory is ReferenceHandler
+                else factory(job_type)
+            )
+            for job_type in spec.job_types
+        }
         if input_root is not None:
             for job_type in (JobType.TTS_SYNTHESIZE, JobType.ALERT_ARTIFACT_GENERATE):
                 if job_type in handlers:

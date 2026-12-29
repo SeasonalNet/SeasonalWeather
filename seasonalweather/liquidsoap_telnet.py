@@ -9,7 +9,6 @@ import time
 import uuid
 from collections.abc import Callable, Collection
 from pathlib import Path
-from typing import Optional
 
 log = logging.getLogger("seasonalweather.liquidsoap")
 
@@ -18,6 +17,10 @@ _END_RE = re.compile(r"(?:\r?\n)END(?:\r?\n)", re.M)
 
 # Help output in many builds is shown as: "| command"
 _HELP_PIPE_RE = re.compile(r"^\s*\|\s*(.+?)\s*$")
+
+
+class InterruptSuperseded(RuntimeError):
+    """The controller rejected the revision before sending an interrupt command."""
 
 
 class LiquidsoapTelnet:
@@ -43,36 +46,36 @@ class LiquidsoapTelnet:
 
         # Prefixes for the request queues.  FULL and VOICE may collapse to the
         # same legacy alert queue when talking to an older liquidsoap script.
-        self._cycle_prefix: Optional[str] = None
-        self._voice_alert_prefix: Optional[str] = None
-        self._full_alert_prefix: Optional[str] = None
+        self._cycle_prefix: str | None = None
+        self._voice_alert_prefix: str | None = None
+        self._full_alert_prefix: str | None = None
 
         # Concrete push commands.  Current SeasonalWeather Liquidsoap scripts
         # expose base64 transport aliases so annotate: URIs never cross the
         # line-oriented control socket with embedded quotes or spaces.
-        self._cycle_push_cmd: Optional[str] = None
-        self._voice_alert_push_cmd: Optional[str] = None
-        self._full_alert_push_cmd: Optional[str] = None
+        self._cycle_push_cmd: str | None = None
+        self._voice_alert_push_cmd: str | None = None
+        self._full_alert_push_cmd: str | None = None
 
         # Derived commands for flush/skip.
-        self._cycle_flush_cmd: Optional[str] = None
-        self._voice_alert_flush_cmd: Optional[str] = None
-        self._full_alert_flush_cmd: Optional[str] = None
-        self._voice_alert_skip_cmd: Optional[str] = None
-        self._full_alert_skip_cmd: Optional[str] = None
+        self._cycle_flush_cmd: str | None = None
+        self._voice_alert_flush_cmd: str | None = None
+        self._full_alert_flush_cmd: str | None = None
+        self._voice_alert_skip_cmd: str | None = None
+        self._full_alert_skip_cmd: str | None = None
 
         # New SeasonalWeather-only controls.  These deliberately have no
         # destructive compatibility fallback: old built-in flush/skip commands
         # are exactly what can poison an empty request source on Liquidsoap
         # 2.3.x.
-        self._cycle_reset_cmd: Optional[str] = None
+        self._cycle_reset_cmd: str | None = None
         self._voice_alert_reset_cmd: str | None = None
         self._full_alert_reset_cmd: str | None = None
-        self._interrupt_status_cmd: Optional[str] = None
-        self._publication_last_cmd: Optional[str] = None
-        self._publication_epoch_cmd: Optional[str] = None
+        self._interrupt_status_cmd: str | None = None
+        self._publication_last_cmd: str | None = None
+        self._publication_epoch_cmd: str | None = None
         self._publication_inventory_cmd: str | None = None
-        self._request_destroy_cmd: Optional[str] = None
+        self._request_destroy_cmd: str | None = None
         self._publication_sink: Callable[[str, int | None, dict[str, str]], None] | None = None
         self._publication_cancel_sink: Callable[[str], None] | None = None
 
@@ -137,7 +140,7 @@ class LiquidsoapTelnet:
                 # decode loosely for delimiter detection
                 if _END_RE.search(buf.decode("utf-8", "ignore")):
                     break
-            except socket.timeout:
+            except TimeoutError:
                 pass
         return buf.decode("utf-8", "replace")
 
@@ -145,8 +148,9 @@ class LiquidsoapTelnet:
         self,
         command: str,
         *,
-        read_deadline: Optional[float] = None,
-        connect_timeout: Optional[float] = None,
+        read_deadline: float | None = None,
+        connect_timeout: float | None = None,
+        before_send: Callable[[], bool] | None = None,
     ) -> str:
         cmd = (command or "").strip()
         if not cmd:
@@ -157,6 +161,8 @@ class LiquidsoapTelnet:
             # banner/prompt might exist; ignore
             _ = self._recv_until_end(s, deadline=0.6)
 
+            if before_send is not None and not before_send():
+                raise InterruptSuperseded
             # CRLF is safest for line protocol servers
             s.sendall((cmd + "\r\n").encode("utf-8"))
             out = self._recv_until_end(s, deadline=(read_deadline if read_deadline is not None else self.timeout))
@@ -389,7 +395,14 @@ class LiquidsoapTelnet:
             if not self._discovered:
                 self._discover()
 
-    def _push_to_command(self, command: str, wav_path: str, *, meta: dict[str, str] | None = None) -> int | None:
+    def _push_to_command(
+        self,
+        command: str,
+        wav_path: str,
+        *,
+        meta: dict[str, str] | None = None,
+        before_send: Callable[[], bool] | None = None,
+    ) -> int | None:
         publication_meta = dict(meta or {})
         publication_meta.setdefault("sw_pub_id", uuid.uuid4().hex)
         uri = self._to_uri(wav_path)
@@ -397,15 +410,16 @@ class LiquidsoapTelnet:
 
         if command.endswith(".push_b64"):
             payload = base64.b64encode(annotated_uri.encode("utf-8")).decode("ascii")
-            response = self._send(f"{command} {payload}")
+            wire = f"{command} {payload}"
         else:
             # Built-in request.queue commands accept annotate: URIs directly.
             # Older sw.* aliases do not have the safe base64 transport, so retain
             # the v0.14.3 bare-URI fallback rather than risking alert truncation.
             if command.startswith("sw."):
                 annotated_uri = uri
-            response = self._send(f"{command} {annotated_uri}")
+            wire = f"{command} {annotated_uri}"
 
+        response = self._send(wire) if before_send is None else self._send(wire, before_send=before_send)
         request_id = next(
             (int(line.strip()) for line in response.splitlines() if line.strip().isdigit()),
             None,
@@ -416,18 +430,36 @@ class LiquidsoapTelnet:
 
     # -------- Public API --------
 
-    def push_full_alert(self, wav_path: str, *, meta: dict[str, str] | None = None) -> int | None:
+    def push_full_alert(
+        self,
+        wav_path: str,
+        *,
+        meta: dict[str, str] | None = None,
+        before_send: Callable[[], bool] | None = None,
+    ) -> int | None:
         self._ensure_discovered()
         assert self._full_alert_push_cmd is not None
         return self._push_to_command(
-            self._full_alert_push_cmd, wav_path, meta={**(meta or {}), "sw_plane": "full_alert"}
+            self._full_alert_push_cmd,
+            wav_path,
+            meta={**(meta or {}), "sw_plane": "full_alert"},
+            before_send=before_send,
         )
 
-    def push_voice_alert(self, wav_path: str, *, meta: dict[str, str] | None = None) -> int | None:
+    def push_voice_alert(
+        self,
+        wav_path: str,
+        *,
+        meta: dict[str, str] | None = None,
+        before_send: Callable[[], bool] | None = None,
+    ) -> int | None:
         self._ensure_discovered()
         assert self._voice_alert_push_cmd is not None
         return self._push_to_command(
-            self._voice_alert_push_cmd, wav_path, meta={**(meta or {}), "sw_plane": "voice_alert"}
+            self._voice_alert_push_cmd,
+            wav_path,
+            meta={**(meta or {}), "sw_plane": "voice_alert"},
+            before_send=before_send,
         )
 
     def push_alert(self, wav_path: str, *, meta: dict[str, str] | None = None) -> int | None:
@@ -465,7 +497,7 @@ class LiquidsoapTelnet:
         self._notify_publication_cancelled("cycle")
         return True
 
-    def interrupt_active(self) -> Optional[bool]:
+    def interrupt_active(self) -> bool | None:
         """Return interrupt-plane state, or ``None`` when unsupported."""
         self._ensure_discovered()
         if self._interrupt_status_cmd is None:

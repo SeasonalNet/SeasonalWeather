@@ -8,6 +8,7 @@ from typing import Any
 from ..alerts.active import ActiveAlert
 from ..same.events import label_or_code as _same_label_or_code
 from ..same.locations import is_national_same_location, is_national_scope_event_code
+from .alert_delivery import AlertInterrupt
 from .formatters import FormatterSubsystem
 from .station_feed_runtime import note_ern as _station_feed_note_ern
 
@@ -184,21 +185,13 @@ class ErnRelayRuntime:
                 )
                 continue
 
+            # Acceptance is independent of audio delivery: persist the
+            # accepted relay and its handled-feed projection before rendering,
+            # so a synthesis/push outage cannot suppress lifecycle state.
+            relay_id = ""
+            service = getattr(host, "alert_delivery", None)
+            accepted = False
             try:
-                out_wav = await host._render_and_push_interrupt_audio(
-                    source="ern-full",
-                    full=True,
-                    render=_render_ern_full,
-                    meta=meta,
-                )
-            except Exception:
-                await host._dedupe_release(keys)
-                raise
-
-            host.last_product_desc = f"ERN {code}".strip()
-
-            try:
-                event_label = _same_label_or_code(code)
                 relay_id = "ERN:%s:%s" % (
                     code,
                     host._sha1_12(
@@ -220,19 +213,67 @@ class ErnRelayRuntime:
                     vtec=[],
                     headline=f"ERN relay: {event_label}",
                     script_text=script,
-                    audio_path=str(out_wav),
+                    audio_path=None,
                     expires=host._alert_expires_from_ern(ev),
                     issued=dt.datetime.now(dt.UTC).isoformat(),
                     same_locs=in_area_locs,
                     cycle_only=True,
                     watch_number=None,
                 )
-                host.alert_tracker.add_or_update(alert_entry)
-                host.alert_tracker.mark_aired(relay_id)
-                log.info("AlertTracker: registered ERN relay id=%s code=%s", relay_id, code)
+                if service is not None:
+                    accepted = service.accept(
+                        alert_entry,
+                        AlertInterrupt(
+                            source="ern-full",
+                            key=keys[0],
+                            full=True,
+                            meta=meta,
+                            event_code=code,
+                            same_locations=tuple(in_area_locs),
+                            dedupe_keys=tuple(keys),
+                            dedupe_ttl=dedupe_window,
+                        ),
+                    )
+                else:
+                    host.alert_tracker.add_or_update(alert_entry)
+                    log.info("AlertTracker: accepted ERN relay id=%s code=%s (audio pending)", relay_id, code)
             except Exception:
-                log.exception("AlertTracker: failed to register ERN relay event=%s sender=%s", code, ev.sender)
+                log.exception("AlertTracker: failed to accept ERN relay event=%s sender=%s", code, ev.sender)
+                if service is not None:
+                    await host._dedupe_release(keys)
+                    continue
+            if service is not None:
+                if accepted:
+                    host.last_product_desc = f"ERN {code}"
+                    _station_feed_note_ern(sf_ev, same_locations=in_area_locs, out_wav="")
+                continue
+            _station_feed_note_ern(sf_ev, same_locations=in_area_locs, out_wav="")
 
+            try:
+                out_wav = await host._render_and_push_interrupt_audio(
+                    source="ern-full",
+                    full=True,
+                    render=_render_ern_full,
+                    meta=meta,
+                )
+            except Exception:
+                await host._dedupe_release(keys)
+                log.exception(
+                    "ERN relay accepted but audio delivery failed event=%s sender=%s; lifecycle state retained",
+                    code,
+                    ev.sender,
+                )
+                continue
+
+            host.last_product_desc = f"ERN {code}".strip()
+            if relay_id:
+                try:
+                    host.alert_tracker.update_audio_path(relay_id, str(out_wav))
+                    host.alert_tracker.mark_aired(relay_id)
+                except Exception:
+                    log.exception("AlertTracker: failed to confirm ERN airing id=%s", relay_id)
+            else:
+                log.exception("ERN relay audio delivered but acceptance id was unavailable")
             host._schedule_cycle_refill("post-ern-relay")
             log.info(
                 "ERN ACTION: aired relay event=%s sender=%s same_locs=%d audio=%s",
@@ -251,4 +292,4 @@ class ErnRelayRuntime:
                 same_codes=in_area_locs,
                 is_ern=True,
             )
-            _station_feed_note_ern(sf_ev, same_locations=in_area_locs, out_wav=str(out_wav))
+            _station_feed_note_ern(sf_ev, same_locations=in_area_locs, out_wav=str(out_wav), delivery_state="delivered")
