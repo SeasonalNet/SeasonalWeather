@@ -70,15 +70,15 @@ class CapRuntime:
                     same_locs = o.target_resolver._filter_same_locations_to_service_area(
                         list(getattr(ev, "same_fips", None) or [])
                     )
-                    o.alert_tracker.remove(alert_tracker_id_for_cap(ev, same_code))
+                    await o.alert_tracker.remove_async(alert_tracker_id_for_cap(ev, same_code))
                     for ref_id in cap_ref_ids:
-                        o.alert_tracker.remove(f"CAP:{ref_id}")
-                    o._remove_matching_ipaws_state(
+                        await o.alert_tracker.remove_async(f"CAP:{ref_id}")
+                    await o._remove_matching_ipaws_state(
                         code=same_code,
                         same_locs=same_locs,
                         reason=f"cap-cancel:{getattr(ev, 'alert_id', '')}",
                     )
-                    o._remove_shadowed_ern_state(
+                    await o._remove_shadowed_ern_state(
                         code=same_code,
                         same_locs=same_locs,
                         reason=f"cap-cancel:{getattr(ev, 'alert_id', '')}",
@@ -277,7 +277,7 @@ class CapRuntime:
             )
             delivery = getattr(o, "alert_delivery", None)
             if delivery is not None:
-                accepted = delivery.accept(
+                accepted = await delivery.accept_async(
                     alert,
                     AlertInterrupt(
                         source="cap-full",
@@ -294,8 +294,8 @@ class CapRuntime:
                     return
             try:
                 if delivery is None:
-                    o.alert_tracker.add_or_update(alert)
-                o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-full:{alert.id}")
+                    await o.alert_tracker.add_or_update_async(alert)
+                await o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-full:{alert.id}")
             except Exception:
                 log.exception("AlertTracker: failed to accept CAP FULL event=%s", ev.event)
             await _station_feed_note_cap(
@@ -389,9 +389,9 @@ class CapRuntime:
 
             # ---- Register to AlertTracker for active cycle rotation ----
             try:
-                o.alert_tracker.add_or_update(replace(alert, audio_path=str(out_wav)))
-                o.alert_tracker.mark_aired(alert.id)
-                o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-full:{alert.id}")
+                await o.alert_tracker.add_or_update_async(replace(alert, audio_path=str(out_wav)))
+                await o.alert_tracker.mark_aired_async(alert.id)
+                await o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-full:{alert.id}")
                 log.info(
                     "AlertTracker: registered CAP FULL id=%s event=%s expires=%s", alert.id, ev.event, alert.expires
                 )
@@ -482,7 +482,7 @@ class CapRuntime:
             )
             delivery = getattr(o, "alert_delivery", None)
             if delivery is not None:
-                accepted = delivery.accept(
+                accepted = await delivery.accept_async(
                     alert,
                     AlertInterrupt(
                         source="cap-voice",
@@ -499,8 +499,8 @@ class CapRuntime:
                     return
             try:
                 if delivery is None:
-                    o.alert_tracker.add_or_update(alert)
-                o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-voice:{alert.id}")
+                    await o.alert_tracker.add_or_update_async(alert)
+                await o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-voice:{alert.id}")
             except Exception:
                 log.exception("AlertTracker: failed to accept CAP VOICE event=%s", ev.event)
             await _station_feed_note_cap(
@@ -554,9 +554,9 @@ class CapRuntime:
 
             # Register to AlertTracker (cycle_only → no SAME retone on cycle replay)
             try:
-                o.alert_tracker.add_or_update(replace(alert, audio_path=str(out_wav)))
-                o.alert_tracker.mark_aired(alert.id)
-                o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-voice:{alert.id}")
+                await o.alert_tracker.add_or_update_async(replace(alert, audio_path=str(out_wav)))
+                await o.alert_tracker.mark_aired_async(alert.id)
+                await o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"cap-voice:{alert.id}")
             except Exception:
                 log.exception("AlertTracker: failed to register CAP VOICE event=%s", ev.event)
             await _station_feed_note_cap(
@@ -718,7 +718,7 @@ class CapRuntime:
                         same_locs=same_locs,
                         cycle_only=True,
                     )
-                    accepted = delivery.accept_terminal(alert, interrupt, track_ids=track_ids)
+                    accepted = await delivery.accept_terminal_async(alert, interrupt, track_ids=track_ids)
                 else:
                     existing = o.alert_tracker.find_by_vtec_track(
                         tracker_id.removeprefix("CAP:")
@@ -731,23 +731,23 @@ class CapRuntime:
                         script_text=script,
                         expires=alert_expires_from_cap(ev, vtec, best_expiry_from_vtec=best_expiry_from_vtec),
                     )
-                    accepted = delivery.accept(alert, interrupt)
+                    accepted = await delivery.accept_async(alert, interrupt)
                 admitted = True
                 if not accepted:
                     return
 
             try:
                 if terminal:
-                    if delivery is None and not o.alert_tracker.remove(tracker_id):
-                        o.alert_tracker.remove_by_vtec_tracks(track_ids, reason=reason)
-                    o._remove_matching_ipaws_state(code=same_code, same_locs=same_locs, reason=reason)
-                    o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=reason)
+                    if delivery is None and not await o.alert_tracker.remove_async(tracker_id):
+                        await o.alert_tracker.remove_by_vtec_tracks_async(track_ids, reason=reason)
+                    await o._remove_matching_ipaws_state(code=same_code, same_locs=same_locs, reason=reason)
+                    await o._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=reason)
                 elif delivery is None:
                     existing = o.alert_tracker.find_by_vtec_track(
                         tracker_id.removeprefix("CAP:")
                     ) or o.alert_tracker._alerts.get(tracker_id)
                     if existing:
-                        o.alert_tracker.update_script(existing.id, script)
+                        await o.alert_tracker.update_script_async(existing.id, script)
             except Exception:
                 log.exception("AlertTracker: failed to accept CAP update event=%s", ev_event)
             await _station_feed_note_cap(
@@ -775,14 +775,14 @@ class CapRuntime:
             # Update or remove from AlertTracker
             try:
                 if terminal:
-                    if not o.alert_tracker.remove(tracker_id):
-                        o.alert_tracker.remove_by_vtec_tracks(track_ids, reason=reason)
-                    o._remove_matching_ipaws_state(
+                    if not await o.alert_tracker.remove_async(tracker_id):
+                        await o.alert_tracker.remove_by_vtec_tracks_async(track_ids, reason=reason)
+                    await o._remove_matching_ipaws_state(
                         code=same_code,
                         same_locs=same_locs,
                         reason=f"cap-update:{','.join(sorted(vtec_actions))}",
                     )
-                    o._remove_shadowed_ern_state(
+                    await o._remove_shadowed_ern_state(
                         code=same_code,
                         same_locs=same_locs,
                         reason=f"cap-update:{','.join(sorted(vtec_actions))}",
@@ -794,8 +794,8 @@ class CapRuntime:
                         tracker_id.replace("CAP:", "")
                     ) or o.alert_tracker._alerts.get(tracker_id)
                     if existing:
-                        o.alert_tracker.update_script(existing.id, script)
-                        o.alert_tracker.mark_aired(existing.id)
+                        await o.alert_tracker.update_script_async(existing.id, script)
+                        await o.alert_tracker.mark_aired_async(existing.id)
                     log.info("AlertTracker: updated id=%s event=%s action=%s", tracker_id, ev_event, vtec_actions)
             except Exception:
                 log.exception("AlertTracker: failed to update/remove on CAP update event=%s", ev_event)

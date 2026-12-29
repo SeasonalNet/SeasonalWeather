@@ -10,8 +10,8 @@ from typing import Any
 from ..alerts.active import ActiveAlert
 from ..same.locations import is_national_same_location, is_national_scope_event_code
 from .alert_delivery import AlertInterrupt
-from .station_feed_runtime import note_ipaws as _station_feed_note_ipaws
 from .formatters import FormatterSubsystem
+from .station_feed_runtime import note_ipaws as _station_feed_note_ipaws
 
 log = logging.getLogger("seasonalweather")
 
@@ -65,8 +65,8 @@ class IpawsRuntime:
                     allow_national=True,
                     event_code=event_code,
                 )
-                removed_direct = host.alert_tracker.remove(f"IPAWS:{(ev.identifier or '').strip()}")
-                removed_matching = host._remove_matching_ipaws_state(
+                removed_direct = await host.alert_tracker.remove_async(f"IPAWS:{(ev.identifier or '').strip()}")
+                removed_matching = await host._remove_matching_ipaws_state(
                     code=event_code,
                     same_locs=same_locs,
                     reason=f"ipaws-cancel:{ev.identifier}",
@@ -207,7 +207,7 @@ class IpawsRuntime:
                 cycle_only=False,
             )
             delivery = getattr(host, "alert_delivery", None)
-            if delivery is not None and not delivery.accept(
+            if delivery is not None and not await delivery.accept_async(
                 alert,
                 AlertInterrupt(
                     source="ipaws-full",
@@ -222,8 +222,8 @@ class IpawsRuntime:
                 return
             try:
                 if delivery is None:
-                    host.alert_tracker.add_or_update(alert)
-                host._remove_shadowed_ern_state(
+                    await host.alert_tracker.add_or_update_async(alert)
+                await host._remove_shadowed_ern_state(
                     code=event_code, same_locs=same_locs or same_locs_raw, reason=f"ipaws-full:{ev.identifier}"
                 )
             except Exception:
@@ -256,9 +256,9 @@ class IpawsRuntime:
 
             # AlertTracker -- expire based on CAP expires field (no VTEC on civil alerts).
             try:
-                host.alert_tracker.add_or_update(replace(alert, audio_path=str(out_wav)))
-                host.alert_tracker.mark_aired(alert.id)
-                host._remove_shadowed_ern_state(
+                await host.alert_tracker.add_or_update_async(replace(alert, audio_path=str(out_wav)))
+                await host.alert_tracker.mark_aired_async(alert.id)
+                await host._remove_shadowed_ern_state(
                     code=event_code,
                     same_locs=same_locs or same_locs_raw,
                     reason=f"ipaws-full:{alert.id}",
@@ -368,7 +368,7 @@ class IpawsRuntime:
                 cycle_only=True,
             )
             delivery = getattr(host, "alert_delivery", None)
-            if delivery is not None and not delivery.accept(
+            if delivery is not None and not await delivery.accept_async(
                 alert,
                 AlertInterrupt(
                     source="ipaws-voice",
@@ -383,8 +383,8 @@ class IpawsRuntime:
                 return
             try:
                 if delivery is None:
-                    host.alert_tracker.add_or_update(alert)
-                host._remove_shadowed_ern_state(
+                    await host.alert_tracker.add_or_update_async(alert)
+                await host._remove_shadowed_ern_state(
                     code=event_code, same_locs=same_locs or same_locs_raw, reason=f"ipaws-voice:{ev.identifier}"
                 )
             except Exception:
@@ -405,9 +405,9 @@ class IpawsRuntime:
             host._schedule_cycle_refill("post-ipaws-voice")
 
             try:
-                host.alert_tracker.add_or_update(replace(alert, audio_path=str(out_wav)))
-                host.alert_tracker.mark_aired(alert.id)
-                host._remove_shadowed_ern_state(
+                await host.alert_tracker.add_or_update_async(replace(alert, audio_path=str(out_wav)))
+                await host.alert_tracker.mark_aired_async(alert.id)
+                await host._remove_shadowed_ern_state(
                     code=event_code,
                     same_locs=same_locs or same_locs_raw,
                     reason=f"ipaws-voice:{alert.id}",

@@ -19,6 +19,7 @@ from ..broadcast.formatters import (
     match_nwws_wcn_area_same as _match_nwws_wcn_area_same,
 )
 from ..config import AppConfig
+from ..lifecycle import complete_before_cancel
 from . import ugc as _ugc
 from .locations import (
     NATIONAL_SAME_LOCATION,
@@ -244,7 +245,7 @@ class SameTargetResolver:
                     # Backup lastgood and atomically replace.
                     if dbx_path.exists():
                         try:
-                            shutil.copy2(dbx_path, lastgood_path)
+                            _ = await complete_before_cancel(asyncio.to_thread(shutil.copy2, dbx_path, lastgood_path))
                         except Exception:
                             log.warning("ZoneCounty lastgood backup failed (file=%s).", dbx_path)
 

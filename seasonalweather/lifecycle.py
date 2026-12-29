@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import partial
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from .observability.lifecycle_metrics import metrics_or_default, record_lifecycle_duration
 
@@ -21,6 +21,25 @@ if TYPE_CHECKING:
     from .observability.metrics import MetricsRegistry
 
 log = logging.getLogger("seasonalweather.lifecycle")
+_T = TypeVar("_T")
+
+
+async def complete_before_cancel(operation: Coroutine[object, object, _T]) -> _T:
+    """Keep the caller's locks and fences held until an irreversible operation finishes."""
+    task = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                _ = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not task.cancelled():
+            _ = task.exception()
+        raise
 
 
 class LifecycleState(StrEnum):

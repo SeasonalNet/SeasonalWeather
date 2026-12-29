@@ -26,6 +26,9 @@ from .schema import (
 from .telemetry import TelemetryAllowlist, TelemetryRejection, default_telemetry_allowlist
 from .worker_metrics import register_worker_metrics
 
+EVENT_LOOP_LAG_GAUGE = "seasonalweather_event_loop_lag_seconds"
+EVENT_LOOP_LAG_HISTOGRAM = "seasonalweather_event_loop_lag_duration_seconds"
+
 
 class MetricError(ValueError):
     """Raised when a metric or label violates the bounded registry contract."""
@@ -449,6 +452,16 @@ def _number(value: float) -> str:
 
 def create_default_metrics() -> MetricsRegistry:
     registry = MetricsRegistry()
+    registry.register_gauge(
+        EVENT_LOOP_LAG_GAUGE,
+        "Latest controller event-loop scheduling delay in seconds.",
+        max_series=1,
+    )
+    registry.register_histogram(
+        EVENT_LOOP_LAG_HISTOGRAM,
+        "Distribution of controller event-loop scheduling delays in seconds.",
+        max_series=1,
+    )
     registry.register_counter(
         "seasonalweather_outbound_requests_total",
         "Bounded outbound HTTP request attempts by client and operation.",

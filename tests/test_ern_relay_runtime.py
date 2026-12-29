@@ -78,9 +78,9 @@ def _host(events):
     host._schedule_cycle_refill = Mock()
     host.alert_tracker = SimpleNamespace(
         has_recent_authoritative_match=Mock(return_value=False),
-        add_or_update=Mock(),
-        mark_aired=Mock(),
-        update_audio_path=Mock(),
+        add_or_update_async=AsyncMock(),
+        mark_aired_async=AsyncMock(),
+        update_audio_path_async=AsyncMock(),
     )
     host.discord = SimpleNamespace(alert_aired=Mock())
     host.last_product_desc = ""
@@ -133,8 +133,8 @@ def test_failed_render_releases_ern_reservation_and_keeps_acceptance():
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(runtime.run())
 
-    assert host.alert_tracker.add_or_update.call_count == 1
-    assert host.alert_tracker.mark_aired.call_count == 0
+    assert host.alert_tracker.add_or_update_async.call_count == 1
+    assert host.alert_tracker.mark_aired_async.call_count == 0
     assert host.discord.alert_aired.call_count == 0
 
     # Dedupe was released, so the same event can air on retry.
@@ -143,7 +143,7 @@ def test_failed_render_releases_ern_reservation_and_keeps_acceptance():
         asyncio.run(runtime.run())
 
     assert host._render_and_push_interrupt_audio.await_count == 2
-    assert host.alert_tracker.mark_aired.call_count == 1
+    assert host.alert_tracker.mark_aired_async.call_count == 1
     assert host.discord.alert_aired.call_count == 1
 
 

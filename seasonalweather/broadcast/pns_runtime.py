@@ -100,8 +100,8 @@ class PnsRuntime:
             )
             return False
 
-        pns_exp_utc = decision.expires_utc or (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4))
-        pns_issued_utc = decision.issued_utc or dt.datetime.now(dt.timezone.utc)
+        pns_exp_utc = decision.expires_utc or (dt.datetime.now(dt.UTC) + dt.timedelta(hours=4))
+        pns_issued_utc = decision.issued_utc or dt.datetime.now(dt.UTC)
         pns_ae = ActiveAlert(
             id=decision.key,
             source="PNS_CYCLE",
@@ -116,7 +116,7 @@ class PnsRuntime:
             same_locs=list(host.cfg.service_area.same_fips_all or []),
             cycle_only=True,
         )
-        host.alert_tracker.add_or_update(pns_ae)
+        await host.alert_tracker.add_or_update_async(pns_ae)
         host._schedule_cycle_refill(f"pns-{decision.subtype}")
         log.info(
             "PNS queued for cycle; source=%s id=%s subtype=%s event=%s wfo=%s awips=%s expires=%s signals=%s",

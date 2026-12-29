@@ -6,11 +6,14 @@ import asyncio
 import datetime as dt
 import hashlib
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from ..alerts.product import ParsedProduct, parse_product_text
+from ..database.inserts import CycleInsertRepository
+from ..lifecycle import complete_before_cancel
 from .formatters import parse_nws_header_issued_dt
 from .segment_store import render_segment_wav as _legacy_render_segment_wav
 from .segment_store import render_segment_wav_async
@@ -109,7 +112,7 @@ class NowRuntime:
                     product_id=item.product_id,
                 )
                 if item.product_id:
-                    self._seen_api_product_ids[item.product_id] = dt.datetime.now(dt.timezone.utc)
+                    self._seen_api_product_ids[item.product_id] = dt.datetime.now(dt.UTC)
             except Exception:
                 log.exception(
                     "NOW worker failed source=%s wfo=%s awips=%s product_id=%s",
@@ -163,7 +166,7 @@ class NowRuntime:
             log.debug("NOW API backfill skipped; no nwws.allowed_wfos configured")
             return 0
 
-        now_utc = dt.datetime.now(dt.timezone.utc)
+        now_utc = dt.datetime.now(dt.UTC)
         self._prune_seen_api_product_ids(now_utc=now_utc)
         cutoff = now_utc - dt.timedelta(minutes=backfill.lookback_minutes)
         submitted = 0
@@ -243,7 +246,7 @@ class NowRuntime:
 
     @staticmethod
     def _utc_iso(value: dt.datetime) -> str:
-        return value.astimezone(dt.timezone.utc).replace(microsecond=0).isoformat()
+        return value.astimezone(dt.UTC).replace(microsecond=0).isoformat()
 
     @staticmethod
     def _parse_utc_iso(value: Any) -> dt.datetime | None:
@@ -257,15 +260,13 @@ class NowRuntime:
         except ValueError:
             return None
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=dt.timezone.utc)
-        return parsed.astimezone(dt.timezone.utc)
+            parsed = parsed.replace(tzinfo=dt.UTC)
+        return parsed.astimezone(dt.UTC)
 
     @staticmethod
     def _scope_insert_id(*, wfo: str, awips_id: str, zones: Iterable[str]) -> str:
         scope = ",".join(sorted({str(z).strip().upper() for z in zones if str(z).strip()}))
-        digest = hashlib.sha1(f"{wfo.strip().upper()}|{awips_id.strip().upper()}|{scope}".encode("utf-8")).hexdigest()[
-            :16
-        ]
+        digest = hashlib.sha1(f"{wfo.strip().upper()}|{awips_id.strip().upper()}|{scope}".encode()).hexdigest()[:16]
         return f"nwws_now_{digest}"
 
     def _cancel_overlapping(self, *, wfo: str, zones: Iterable[str], keep_id: str | None = None) -> int:
@@ -278,7 +279,7 @@ class NowRuntime:
             return 0
 
         cancelled = 0
-        now_iso = self._utc_iso(dt.datetime.now(dt.timezone.utc))
+        now_iso = self._utc_iso(dt.datetime.now(dt.UTC))
         for item in repo.list_inserts(include_inactive=False, limit=500):
             insert_id = str(item.get("insert_id") or "")
             if keep_id and insert_id == keep_id:
@@ -294,6 +295,16 @@ class NowRuntime:
             repo.cancel_insert(insert_id=insert_id, updated_at=now_iso)
             cancelled += 1
         return cancelled
+
+    async def _cancel_rejected(self, *, wfo: str, zones: Iterable[str]) -> int:
+        cancelled = await asyncio.to_thread(self._cancel_overlapping, wfo=wfo, zones=zones)
+        if cancelled:
+            self._notify_changed()
+        return cancelled
+
+    async def _upsert_and_notify(self, repo: CycleInsertRepository, record: dict[str, Any]) -> None:
+        await asyncio.to_thread(repo.upsert_insert, record)
+        self._notify_changed()
 
     def _newer_overlap_exists(
         self,
@@ -354,7 +365,7 @@ class NowRuntime:
             return False
 
         raw_text = parsed.raw_text or ""
-        now_utc = dt.datetime.now(dt.timezone.utc)
+        now_utc = dt.datetime.now(dt.UTC)
         issued_utc = parse_nws_header_issued_dt(raw_text) or now_utc
         (
             zones,
@@ -379,7 +390,8 @@ class NowRuntime:
                 ",".join(zones[:20]),
             )
             return False
-        if self._newer_overlap_exists(
+        if await asyncio.to_thread(
+            self._newer_overlap_exists,
             wfo=parsed.wfo,
             zones=zones,
             issued_utc=issued_utc,
@@ -393,9 +405,7 @@ class NowRuntime:
             )
             return False
         if not in_area_same:
-            cancelled = self._cancel_overlapping(wfo=parsed.wfo, zones=zones)
-            if cancelled:
-                self._notify_changed()
+            cancelled = await complete_before_cancel(self._cancel_rejected(wfo=parsed.wfo, zones=zones))
             log.info(
                 "NOW out-of-area: wfo=%s awips=%s zones=%s source=%s cancelled_prior=%d",
                 parsed.wfo,
@@ -416,11 +426,9 @@ class NowRuntime:
             return False
 
         expires_utc = ugc_expires_utc or (issued_utc + dt.timedelta(minutes=cfg.default_expire_minutes))
-        expires_utc = expires_utc.astimezone(dt.timezone.utc).replace(microsecond=0)
+        expires_utc = expires_utc.astimezone(dt.UTC).replace(microsecond=0)
         if expires_utc <= now_utc:
-            cancelled = self._cancel_overlapping(wfo=parsed.wfo, zones=zones)
-            if cancelled:
-                self._notify_changed()
+            cancelled = await complete_before_cancel(self._cancel_rejected(wfo=parsed.wfo, zones=zones))
             log.info(
                 "NOW stale on receipt: wfo=%s awips=%s expires=%s cancelled_prior=%d",
                 parsed.wfo,
@@ -436,7 +444,7 @@ class NowRuntime:
             zones=zones,
         )
         content_hash = hashlib.sha256(script.encode("utf-8")).hexdigest()
-        existing = repo.get_insert(insert_id)
+        existing = await asyncio.to_thread(repo.get_insert, insert_id)
         existing_meta = (existing or {}).get("meta") or {}
         existing_audio_raw = str((existing or {}).get("audio_path") or "").strip()
         existing_audio = Path(existing_audio_raw) if existing_audio_raw else None
@@ -447,10 +455,8 @@ class NowRuntime:
             and existing_audio.exists()
         )
 
-        cancelled = self._cancel_overlapping(
-            wfo=parsed.wfo,
-            zones=zones,
-            keep_id=insert_id,
+        cancelled = await complete_before_cancel(
+            asyncio.to_thread(self._cancel_overlapping, wfo=parsed.wfo, zones=zones, keep_id=insert_id)
         )
 
         if same_content:
@@ -516,8 +522,7 @@ class NowRuntime:
                 "content_sha256": content_hash,
             },
         }
-        repo.upsert_insert(record)
-        self._notify_changed()
+        await complete_before_cancel(self._upsert_and_notify(repo, record))
 
         log.info(
             "NOW queued for routine cycle: source=%s product_id=%s id=%s "

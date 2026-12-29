@@ -28,7 +28,8 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -38,6 +39,7 @@ from ..database.core import SeasonalDatabase
 from ..database.persistence import SegmentCommitRepository
 from ..database.segments import SegmentRepository
 from ..jobs.worker_client import SynthesisClient
+from ..lifecycle import complete_before_cancel
 from ..tts.audio import concat_wavs, wav_duration_seconds, write_silence_wav
 from ..tts.models import FinalizationCallbackError
 from .segment_builders import SegmentProvenance
@@ -92,38 +94,78 @@ async def render_segment_wav_async(
     *,
     sample_rate: int,
     seg_gap_s: float = _DEFAULT_SEG_GAP_S,
-    publication_fence=None,
-    publication_committed=None,
-    publication_aborted=None,
+    publication_fence: Callable[[], None] | None = None,
+    publication_committed: Callable[[], None] | None = None,
+    publication_aborted: Callable[[], None] | None = None,
 ) -> float:
     """Async production rendering with worker-owned synthesis semantics."""
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".segment-", dir=str(output_path.parent)) as staging_root:
-        staging = Path(staging_root)
-        raw = staging / "tts.wav"
-        gap = staging / "segment-gap.wav"
-        complete = staging / "segment-completed.wav"
-        await _synthesize(synthesizer, text, raw, purpose="routine")
-        write_silence_wav(gap, seg_gap_s, sample_rate)
-        concat_wavs(complete, [gap, raw, gap])
-        duration = wav_duration_seconds(complete)
-        try:
-            if publication_fence is not None:
-                publication_fence()
-        except BaseException as exc:
-            raise FinalizationCallbackError() from exc
-        os.replace(complete, output_path)
-        try:
-            if publication_committed is not None:
-                publication_committed()
-        except SegmentCommitAmbiguousError:
-            raise
-        except BaseException as exc:
-            if publication_aborted is not None:
-                publication_aborted()
-            raise FinalizationCallbackError() from exc
+    async with _rendered_segment(synthesizer, text, output_path.parent, sample_rate, seg_gap_s) as (complete, duration):
+        await complete_before_cancel(
+            asyncio.to_thread(
+                _publish_segment, complete, output_path, publication_fence, publication_committed, publication_aborted
+            )
+        )
         return duration
+
+
+@asynccontextmanager
+async def _rendered_segment(
+    synthesizer: SynthesisClient, text: str, directory: Path, sample_rate: int, seg_gap_s: float
+) -> AsyncGenerator[tuple[Path, float], None]:
+    resources = ExitStack()
+
+    def allocate() -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        return Path(resources.enter_context(tempfile.TemporaryDirectory(prefix=".segment-", dir=directory)))
+
+    try:
+        staging = await complete_before_cancel(asyncio.to_thread(allocate))
+        await _synthesize(synthesizer, text, staging / "tts.wav", purpose="routine")
+        yield await complete_before_cancel(asyncio.to_thread(_pad_segment, staging, sample_rate, seg_gap_s))
+    finally:
+        await complete_before_cancel(asyncio.to_thread(resources.close))
+
+
+def _pad_segment(staging: Path, sample_rate: int, seg_gap_s: float) -> tuple[Path, float]:
+    raw = staging / "tts.wav"
+    gap = staging / "segment-gap.wav"
+    complete = staging / "segment-completed.wav"
+    write_silence_wav(gap, seg_gap_s, sample_rate)
+    concat_wavs(complete, [gap, raw, gap])
+    return complete, wav_duration_seconds(complete)
+
+
+def _publish_segment(
+    complete: Path,
+    output_path: Path | None,
+    publication_fence: Callable[[], None] | None,
+    publication_committed: Callable[[], None] | None,
+    publication_aborted: Callable[[], None] | None,
+) -> None:
+    # The command's publication gate must be released by the thread that acquired it.
+    try:
+        if publication_fence is not None:
+            publication_fence()
+    except BaseException as exc:
+        raise FinalizationCallbackError() from exc
+    try:
+        if output_path is not None:
+            os.replace(complete, output_path)
+        _notify_publication_committed(publication_committed)
+    except BaseException:
+        if publication_aborted is not None:
+            publication_aborted()
+        raise
+
+
+def _notify_publication_committed(callback: Callable[[], None] | None) -> None:
+    try:
+        if callback is not None:
+            callback()
+    except SegmentCommitAmbiguousError:
+        raise
+    except BaseException as exc:
+        raise FinalizationCallbackError() from exc
 
 
 # ---------------------------------------------------------------------------
@@ -345,13 +387,13 @@ class SegmentStore:
 
     Thread/task safety model
     ------------------------
-    *Reads* (``get``, ``is_stale``, ``is_ready``) are safe to call from any
-    async task without acquiring the lock — Python dict reads are atomic at
-    the CPython level and the conductor only reads, never writes.
+    Ordinary metadata readers use a published snapshot and never wait for
+    the durable write lock. Mutations replace entries rather than editing a
+    published entry in place.
 
-    *Writes* (``update``, ``mark_placeholder``) take ``_lock`` and then call
-    ``_persist_unlocked`` before releasing.  Only the SegmentRefresher writes,
-    so there is at most one concurrent writer in practice.
+    Sync writers take ``_state_lock`` in their own thread. Async metadata
+    writes take ``_lock`` before dispatching, and keep it until the worker
+    releases ``_state_lock`` even if the awaiting task is cancelled.
     """
 
     INDEX_FILENAME = "segment_store.json"  # legacy import name; never written in DB mode
@@ -376,6 +418,7 @@ class SegmentStore:
         self._audio_dir = Path(audio_dir)
         self._index_path = self._work_dir / self.INDEX_FILENAME
         self._entries: dict[str, SegmentEntry] = {}
+        self._published_entries: dict[str, SegmentEntry] = {}
         self._lock = asyncio.Lock()
         self._state_lock = threading.RLock()
         self._repo = SegmentRepository(database) if database is not None else None
@@ -405,11 +448,20 @@ class SegmentStore:
         so the refresher re-synthesises them.
         Returns the number of entries restored.
         """
-        if self._repo is not None:
-            loaded = self._load_repository_entries()
-            if loaded is not None:
-                return loaded
-        return self._load_legacy_entries()
+        with self._entry_write():
+            if self._repo is not None:
+                loaded = self._load_repository_entries()
+                if loaded is not None:
+                    return loaded
+            return self._load_legacy_entries()
+
+    @contextmanager
+    def _entry_write(self) -> Generator[None, None, None]:
+        with self._state_lock:
+            try:
+                yield
+            finally:
+                self._published_entries = self._entries.copy()
 
     def committed_refresh_receipts(self) -> tuple[SegmentCommitReceipt, ...]:
         """Return startup receipts without inferring them from segment contents."""
@@ -613,13 +665,12 @@ class SegmentStore:
         # per-operation commit journal are durable.  Reconcile journals here
         # too, so the in-process repair path has the same exact identity
         # coverage as startup loading.
-        await asyncio.to_thread(self._reconcile_pending_commits)
-        with self._state_lock:
-            receipts = tuple(self._committed_receipts)
+        await complete_before_cancel(asyncio.to_thread(self._reconcile_pending_commits))
+        receipts = await asyncio.to_thread(self.committed_refresh_receipts)
         repaired = 0
         for receipt in receipts:
             if await repair(receipt.command_id, receipt.key, publication_won=True):
-                self.acknowledge_refresh_receipt(receipt)
+                await complete_before_cancel(asyncio.to_thread(self.acknowledge_refresh_receipt, receipt))
                 repaired += 1
         return repaired
 
@@ -631,17 +682,19 @@ class SegmentStore:
         if not callable(raw_repair):
             return RefreshReconciliationOutcome.STILL_UNRESOLVED
         repair = cast(Callable[..., Awaitable[bool]], raw_repair)
-        outcome, receipt = await asyncio.to_thread(self._reconcile_one_pending_command, command_id, key)
+        outcome, receipt = await complete_before_cancel(
+            asyncio.to_thread(self._reconcile_one_pending_command, command_id, key)
+        )
         if outcome is not RefreshReconciliationOutcome.PUBLICATION_PROVEN or receipt is None:
             return outcome
         if not await repair(receipt.command_id, receipt.key, publication_won=True):
             return RefreshReconciliationOutcome.STILL_UNRESOLVED
-        self.acknowledge_refresh_receipt(receipt)
+        await complete_before_cancel(asyncio.to_thread(self.acknowledge_refresh_receipt, receipt))
         return RefreshReconciliationOutcome.PUBLICATION_PROVEN
 
     async def reconcile_commandless_refresh(self, key: str) -> RefreshReconciliationOutcome:
         """Reconcile one background publication without creating command state."""
-        return await asyncio.to_thread(self._reconcile_commandless_refresh_sync, key)
+        return await complete_before_cancel(asyncio.to_thread(self._reconcile_commandless_refresh_sync, key))
 
     def _commandless_journals(self, key: str) -> list[tuple[Path, Path]]:
         journals: list[tuple[Path, Path]] = []
@@ -673,7 +726,7 @@ class SegmentStore:
         )
 
     def _reconcile_commandless_refresh_sync(self, key: str) -> RefreshReconciliationOutcome:
-        with self._state_lock:
+        with self._entry_write():
             metadata = self._reload_file_backed_entries()
             journals = self._commandless_journals(key)
             if not journals:
@@ -1137,7 +1190,7 @@ class SegmentStore:
 
     def _reconcile_pending_commits(self) -> None:
         """Resolve prepared commits only after validating filesystem authority."""
-        with self._state_lock:
+        with self._entry_write():
             if self._commit_repo is not None:
                 self._reconcile_database_commits()
                 self._cleanup_private_candidates()
@@ -1213,7 +1266,7 @@ class SegmentStore:
     def _reconcile_one_pending_command(
         self, command_id: str, key: str
     ) -> tuple[RefreshReconciliationOutcome, SegmentCommitReceipt | None]:
-        with self._state_lock:
+        with self._entry_write():
             if self._commit_repo is not None:
                 self._reconcile_database_commits()
                 receipt = next(
@@ -1626,7 +1679,7 @@ class SegmentStore:
         """Publish an immutable artifact and metadata as one recoverable commit."""
         candidate = Path(candidate_path)
         target = self._versioned_audio_path(key)
-        with self._state_lock:
+        with self._entry_write():
             self._guard_unresolved_same_key_publication(key)
             if not candidate.is_file() or candidate.is_symlink():
                 raise RuntimeError("staged segment artifact is missing or unsafe")
@@ -1718,28 +1771,28 @@ class SegmentStore:
     # ------------------------------------------------------------------
 
     def get(self, key: str) -> SegmentEntry | None:
-        return self._entries.get(key)
+        return self._published_entries.get(key)
 
     def all_keys(self) -> list[str]:
-        return list(self._entries.keys())
+        return list(self._published_entries)
 
     def is_stale(self, key: str) -> bool:
         """True if the entry is missing or past its refresh interval."""
-        e = self._entries.get(key)
+        e = self.get(key)
         return e is None or e.is_stale()
 
     def is_ready(self, key: str) -> bool:
         """True if entry exists, has audio on disk, and is not a placeholder."""
-        return segment_entry_eligible_to_air(self._entries.get(key))
+        return segment_entry_eligible_to_air(self.get(key))
 
     def health_snapshot(self) -> dict[str, int | float]:
         """Return bounded freshness counts without exposing text or paths."""
-        entries = tuple(self._entries.values())
+        entries = tuple(self._published_entries.values())
         now = time.time()
         ages = [max(0.0, now - entry.last_updated_ts) for entry in entries if entry.last_updated_ts > 0]
         return {
             "count": len(entries),
-            "ready_count": sum(self.is_ready(entry.key) for entry in entries),
+            "ready_count": sum(segment_entry_eligible_to_air(entry) for entry in entries),
             "stale_count": sum(entry.is_stale() for entry in entries),
             "placeholder_count": sum(entry.is_placeholder for entry in entries),
             "oldest_age_seconds": max(ages, default=0.0),
@@ -1763,8 +1816,9 @@ class SegmentStore:
         provenance: SegmentProvenance | None = None,
     ) -> None:
         """Register or replace a segment entry and persist the index."""
-        async with self._lock:
-            with self._state_lock:
+
+        def write() -> None:
+            with self._entry_write():
                 existing = self._entries.get(key)
                 now_iso = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
                 observed = (provenance or SegmentProvenance()).after_success(
@@ -1787,6 +1841,9 @@ class SegmentStore:
                     provenance=observed,
                 )
                 self._persist_unlocked()
+
+        async with self._lock:
+            await complete_before_cancel(asyncio.to_thread(write))
         log.debug(
             "segment_store: updated key=%s dur=%.1fs placeholder=%s",
             key,
@@ -1806,12 +1863,13 @@ class SegmentStore:
         Register *key* as known-unavailable.  Sets ``last_updated_ts=0`` so
         the entry is immediately stale and the refresher will retry.
         """
-        async with self._lock:
-            with self._state_lock:
+
+        def write() -> None:
+            with self._entry_write():
                 existing = self._entries.get(key)
                 if existing is not None and not existing.is_placeholder and existing.last_updated_ts > 0:
                     if error:
-                        existing.provenance = existing.provenance.after_failure(error)
+                        self._entries[key] = replace(existing, provenance=existing.provenance.after_failure(error))
                     self._persist_unlocked()
                     return
                 provenance = (existing.provenance if existing is not None else SegmentProvenance()).after_failure(
@@ -1831,7 +1889,10 @@ class SegmentStore:
                     provenance=provenance,
                 )
                 self._persist_unlocked()
-        log.debug("segment_store: marked placeholder key=%s", key)
+                log.debug("segment_store: marked placeholder key=%s", key)
+
+        async with self._lock:
+            await complete_before_cancel(asyncio.to_thread(write))
 
     async def record_failure(
         self,
@@ -1843,8 +1904,9 @@ class SegmentStore:
         max_age_s: int = 0,
     ) -> None:
         """Retain last-known-good content while recording bounded failure evidence."""
-        async with self._lock:
-            with self._state_lock:
+
+        def write() -> None:
+            with self._entry_write():
                 existing = self._entries.get(key)
                 if existing is None:
                     self._entries[key] = SegmentEntry(
@@ -1860,8 +1922,11 @@ class SegmentStore:
                         provenance=SegmentProvenance(placeholder=True).after_failure(error),
                     )
                 else:
-                    existing.provenance = existing.provenance.after_failure(error)
+                    self._entries[key] = replace(existing, provenance=existing.provenance.after_failure(error))
                 self._persist_unlocked()
+
+        async with self._lock:
+            await complete_before_cancel(asyncio.to_thread(write))
 
     # ------------------------------------------------------------------
     #  Async synthesis helper
@@ -1879,9 +1944,9 @@ class SegmentStore:
         sample_rate: int,
         seg_gap_s: float = _DEFAULT_SEG_GAP_S,
         provenance: SegmentProvenance | None = None,
-        publication_fence=None,
-        publication_committed=None,
-        publication_aborted=None,
+        publication_fence: Callable[[], None] | None = None,
+        publication_committed: Callable[[SegmentCommitResult], None] | None = None,
+        publication_aborted: Callable[[], None] | None = None,
         command_id: str | None = None,
     ) -> float:
         """
@@ -1889,46 +1954,39 @@ class SegmentStore:
         store entry. Returns duration in seconds. The worker result is then
         padded and promoted through the controller-owned segment commit path.
         """
-        candidate_path = self._audio_dir / f".segment-candidate-{uuid.uuid4().hex}.wav"
+        async with _rendered_segment(synthesizer, text, self._audio_dir, sample_rate, seg_gap_s) as (
+            candidate,
+            duration,
+        ):
 
-        def complete_commit() -> None:
-            result = self.commit_candidate(
-                key=key,
-                title=title,
-                text=text,
-                candidate_path=candidate_path,
-                duration_s=wav_duration_seconds(candidate_path),
-                refresh_interval_s=refresh_interval_s,
-                max_age_s=max_age_s,
-                provenance=provenance,
-                command_id=command_id,
-            )
-            if publication_committed is not None:
-                publication_committed(result)
+            def complete_commit() -> None:
+                result = self.commit_candidate(
+                    key=key,
+                    title=title,
+                    text=text,
+                    candidate_path=candidate,
+                    duration_s=duration,
+                    refresh_interval_s=refresh_interval_s,
+                    max_age_s=max_age_s,
+                    provenance=provenance,
+                    command_id=command_id,
+                )
+                if publication_committed is not None:
+                    publication_committed(result)
 
-        try:
-            return await render_segment_wav_async(
-                synthesizer,
-                text,
-                candidate_path,
-                sample_rate=sample_rate,
-                seg_gap_s=seg_gap_s,
-                publication_fence=publication_fence,
-                publication_committed=complete_commit,
-                publication_aborted=publication_aborted,
+            await complete_before_cancel(
+                asyncio.to_thread(
+                    _publish_segment, candidate, None, publication_fence, complete_commit, publication_aborted
+                )
             )
-        finally:
-            candidate_path.unlink(missing_ok=True)
+            return duration
 
     def mark_aired(self, key: str, aired_at: str, next_eligible_airtime: str | None) -> None:
         """Persist airing evidence after the conductor accepted a cycle push."""
-        with self._state_lock:
+        with self._entry_write():
             entry = self._entries.get(key)
             if entry is None:
                 return
-            entry.provenance = replace(
-                entry.provenance,
-                last_aired=aired_at,
-                next_eligible_airtime=next_eligible_airtime,
-            )
+            provenance = replace(entry.provenance, last_aired=aired_at, next_eligible_airtime=next_eligible_airtime)
+            self._entries[key] = replace(entry, provenance=provenance)
             self._persist_unlocked()

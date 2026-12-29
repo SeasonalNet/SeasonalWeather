@@ -44,6 +44,7 @@ from ..alerts.active import AlertTracker
 from ..alerts.focus import AlertFocusPolicy, alert_holds_focus
 from ..diagnostics.bindings import FOUNDATION_CODES
 from ..jobs.worker_client import SynthesisClient
+from ..lifecycle import complete_before_cancel
 from ..liquidsoap_telnet import LiquidsoapTelnet
 from ..tts.audio import concat_wavs, wav_duration_seconds, write_silence_wav
 from .cycle_policy import compose_cycle, metadata_from_registry_definition
@@ -197,6 +198,7 @@ class CycleConductor:
         mark_segment_aired_fn: Callable[[str], Any] | None = None,
         activity_context: Callable[[], AsyncContextManager[None]] | None = None,
         diagnostic_sink: object | None = None,
+        cycle_lock: asyncio.Lock | None = None,
     ) -> None:
         """
         Parameters
@@ -243,6 +245,7 @@ class CycleConductor:
         self._mark_insert_aired_fn = mark_insert_aired_fn
         self._mark_segment_aired_fn = mark_segment_aired_fn
         self._activity_context = activity_context
+        self._cycle_lock = cycle_lock if cycle_lock is not None else asyncio.Lock()
         self._diagnostic_sink: object | None = diagnostic_sink
         self._seg_gap_s = seg_gap_s
         self._lookahead_s = lookahead_s
@@ -433,9 +436,14 @@ class CycleConductor:
                 pass
             return
 
+        async with self._cycle_lock:
+            if time.monotonic() >= self._interrupt_expected_end:
+                await complete_before_cancel(self._release_interrupt_hold())
+
+    async def _release_interrupt_hold(self) -> None:
         active: bool | None = None
         try:
-            active = self._telnet.interrupt_active()
+            active = await asyncio.to_thread(self._telnet.interrupt_active)
         except AttributeError:
             active = None
         except Exception as exc:
@@ -460,7 +468,7 @@ class CycleConductor:
         # cycle request exists, so an empty source cannot acquire a pending skip.
         reset_ok = False
         try:
-            reset_ok = bool(self._telnet.reset_cycle_safely())
+            reset_ok = bool(await asyncio.to_thread(self._telnet.reset_cycle_safely))
         except AttributeError:
             reset_ok = False
         except Exception:
@@ -840,15 +848,15 @@ class CycleConductor:
 
         try:
             if key.startswith("_alert_"):
-                dur = self._push_tracker_alert(key[len("_alert_") :])
+                dur = await self._push_tracker_alert(key[len("_alert_") :])
             elif key.startswith("_insert_"):
-                dur = self._push_scheduled_insert(key)
+                dur = await self._push_scheduled_insert(key)
             elif (
                 definition := self._registry.get(key)
             ) is not None and definition.builder.kind is SegmentBuilderKind.CONDUCTOR_LIVE_TIME:
                 dur = await self._push_live_time()
             else:
-                dur = self._push_cached(key)
+                dur = await self._push_cached(key)
         except Exception:
             log.exception("CycleConductor: error pushing segment key=%s", key)
             return False
@@ -868,7 +876,14 @@ class CycleConductor:
         shutil.copyfile(source, target)
         return target
 
-    def _push_scheduled_insert(self, key: str) -> float:
+    async def _send_cycle(self, audio: Path, meta: dict[str, str]) -> bool:
+        async with self._cycle_lock:
+            if self._interrupt_hold:
+                return False
+            _ = await complete_before_cancel(asyncio.to_thread(self._telnet.push_cycle, str(audio), meta=meta))
+            return True
+
+    async def _push_scheduled_insert(self, key: str) -> float:
         item = self._insert_cache.get(key) or {}
         insert_id = str(item.get("insert_id") or key[len("_insert_") :])
         audio = Path(str(item.get("audio_path") or ""))
@@ -880,7 +895,7 @@ class CycleConductor:
         duration = float(item.get("duration_seconds") or 0.0)
         if duration <= 0.0:
             try:
-                duration = wav_duration_seconds(audio)
+                duration = await asyncio.to_thread(wav_duration_seconds, audio)
             except Exception:
                 duration = 0.0
 
@@ -895,7 +910,9 @@ class CycleConductor:
             },
         )
         try:
-            self._telnet.push_cycle(str(self._copy_for_publication(audio)), meta=meta)
+            publication = await asyncio.to_thread(self._copy_for_publication, audio)
+            if not await self._send_cycle(publication, meta):
+                return 0.0
         except Exception as exc:
             log.exception("CycleConductor: telnet push_cycle failed for scheduled insert id=%s", insert_id)
             self._diagnose_liquidsoap(
@@ -909,7 +926,7 @@ class CycleConductor:
         log.info("CycleConductor: → insert_%s (%.1fs) %s", insert_id, duration, title)
         return max(0.1, duration)
 
-    def _push_cached(self, key: str) -> float:
+    async def _push_cached(self, key: str) -> float:
         """
         Push a SegmentStore-cached segment to the cycle queue.
         Returns the segment duration, or 0.0 if the segment is unavailable
@@ -931,7 +948,9 @@ class CycleConductor:
             extra={"sw_cycle_key": key},
         )
         try:
-            self._telnet.push_cycle(str(self._copy_for_publication(audio)), meta=meta)
+            publication = await asyncio.to_thread(self._copy_for_publication, audio)
+            if not await self._send_cycle(publication, meta):
+                return 0.0
         except Exception as exc:
             log.exception("CycleConductor: telnet push_cycle failed key=%s", key)
             self._diagnose_liquidsoap(
@@ -946,7 +965,7 @@ class CycleConductor:
         log.info("CycleConductor: → %s (%.1fs)", key, entry.duration_s)
         return entry.duration_s
 
-    def _push_tracker_alert(self, alert_id: str) -> float:
+    async def _push_tracker_alert(self, alert_id: str) -> float:
         """
         Push a pre-synthesised AlertTracker voice segment from the store.
         The SegmentRefresher is responsible for keeping these in sync.
@@ -977,7 +996,9 @@ class CycleConductor:
                 kind="cycle",
                 extra={"sw_cycle_key": "alert", "sw_alert_id": alert_id},
             )
-            self._telnet.push_cycle(str(self._copy_for_publication(audio)), meta=meta)
+            publication = await asyncio.to_thread(self._copy_for_publication, audio)
+            if not await self._send_cycle(publication, meta):
+                return 0.0
         except Exception as exc:
             log.exception(
                 "CycleConductor: failed pushing tracker alert id=%s",
@@ -1036,7 +1057,8 @@ class CycleConductor:
                 extra={"sw_cycle_key": "time"},
             )
             try:
-                self._telnet.push_cycle(str(wav), meta=meta)
+                if not await self._send_cycle(wav, meta):
+                    return 0.0
             except Exception as exc:
                 self._diagnose_liquidsoap(
                     FOUNDATION_CODES["liquidsoap.control_failed"],

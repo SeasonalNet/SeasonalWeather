@@ -15,6 +15,17 @@ alert, TTS, reload, and archive measurements. Metric names and label schemas
 are registered before use; unknown names, unknown labels, sensitive values,
 and unbounded values fail closed.
 
+The controller samples event-loop delay every 0.5 seconds, measuring how late
+it wakes relative to the scheduled tick. Both metrics have no application labels:
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `seasonalweather_event_loop_lag_seconds` | Gauge | Delay in seconds at the latest tick. |
+| `seasonalweather_event_loop_lag_duration_seconds` | Histogram | Distribution of tick delays in seconds, including spikes between scrapes. |
+
+The series appear after the first sample following a controller restart.
+Existing `/metrics` scrapes pick them up without configuration changes.
+
 Host CPU, memory, filesystem, kernel, network, load, and disk-I/O metrics
 belong to Node Exporter. Per-container resource metrics belong to cAdvisor or
 the selected container-runtime collector. Those collectors are integration

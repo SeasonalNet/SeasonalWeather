@@ -27,6 +27,7 @@ def _bare_conductor(telnet: _FakeTelnet) -> CycleConductor:
     conductor._interrupt_hold = False
     conductor._interrupt_expected_end = 0.0
     conductor._interrupt_reason = ""
+    conductor._cycle_lock = asyncio.Lock()
     conductor._push_start_ts = 1.0
     conductor._total_pushed_s = 123.0
     conductor._cycle_order = ["id", "time", "obs"]

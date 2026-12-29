@@ -658,14 +658,14 @@ class IpawsCapPoller:
                             continue
 
                         try:
-                            if self._ledger.has(k):
+                            if await asyncio.to_thread(self._ledger.has, k):
                                 self._seen_keys.add(k)
                                 continue
                         except Exception:
                             log.exception("IPAWS ledger has() failed (continuing)")
 
                         try:
-                            self._ledger.mark(k)
+                            await asyncio.to_thread(self._ledger.mark, k)
                             marked_any = True
                         except Exception:
                             log.exception("IPAWS ledger mark() failed (continuing)")
@@ -684,7 +684,7 @@ class IpawsCapPoller:
 
                     if marked_any:
                         try:
-                            self._ledger.flush()
+                            await asyncio.to_thread(self._ledger.flush)
                         except Exception:
                             log.exception("IPAWS ledger flush() failed (non-fatal)")
 

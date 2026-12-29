@@ -602,7 +602,7 @@ class NwsCapPoller:
 
                         # Persistent path: already seen on-disk (prevents restart spam)
                         try:
-                            if self._ledger.has(k):
+                            if await asyncio.to_thread(self._ledger.has, k):
                                 self._seen_keys.add(k)
                                 continue
                         except Exception:
@@ -617,7 +617,7 @@ class NwsCapPoller:
 
                         # Mark seen (persist) *before* enqueue so a crash doesn't re-air on restart
                         try:
-                            self._ledger.mark(k)
+                            await asyncio.to_thread(self._ledger.mark, k)
                             marked_any = True
                         except Exception:
                             log.exception("CAP ledger mark() failed (continuing)")
@@ -637,7 +637,7 @@ class NwsCapPoller:
                     # Persist ledger updates to disk
                     if marked_any:
                         try:
-                            self._ledger.flush()
+                            await asyncio.to_thread(self._ledger.flush)
                         except Exception:
                             log.exception("CAP ledger flush() failed (non-fatal)")
                             self._diagnose(

@@ -178,7 +178,8 @@ class DatabaseHousekeeper:
                 cycle_refs = await self._delegate_cycle_reconciliation()
                 active_refs = await self._delegate_active_alerts()
                 audio_refs = await self._delegate_audio_housekeeping()
-                stats = self._run_once(
+                stats = await asyncio.to_thread(
+                    self._run_once,
                     publication_snapshot,
                     cycle_refs=cycle_refs,
                     active_refs=active_refs,

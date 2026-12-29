@@ -703,7 +703,7 @@ class NwwsRuntime:
                         same_locs=same_locs,
                         cycle_only=False,
                     )
-                    accepted = service.accept_terminal(
+                    accepted = await service.accept_terminal_async(
                         terminal,
                         AlertInterrupt(
                             source="nwws-voice-terminal",
@@ -723,10 +723,12 @@ class NwwsRuntime:
                         if ended_tracks:
                             _ = _sf_remove_by_vtec_tracks(ended_tracks)
                             if not active_tracks:
-                                self._remove_matching_ipaws_state(
+                                await self._remove_matching_ipaws_state(
                                     code=terminal_code, same_locs=same_locs, reason="nwws:terminal"
                                 )
-                        self._remove_shadowed_ern_state(code=terminal_code, same_locs=same_locs, reason="nwws:terminal")
+                        await self._remove_shadowed_ern_state(
+                            code=terminal_code, same_locs=same_locs, reason="nwws:terminal"
+                        )
                         if not mixed_wcn and active_tracks:
                             project_feed(active_vtec, best_expiry_from_vtec(active_vtec))
 
@@ -753,7 +755,7 @@ class NwwsRuntime:
                         same_locs=same_locs,
                         cycle_only=not should_full,
                     )
-                    accepted = service.accept(
+                    accepted = await service.accept_async(
                         alert,
                         AlertInterrupt(
                             source="nwws-full" if should_full else "nwws-voice",
@@ -767,7 +769,9 @@ class NwwsRuntime:
                     )
                     full_reserved = False
                     if accepted:
-                        self._remove_shadowed_ern_state(code=same_code, same_locs=same_locs, reason=f"nwws:{alert.id}")
+                        await self._remove_shadowed_ern_state(
+                            code=same_code, same_locs=same_locs, reason=f"nwws:{alert.id}"
+                        )
                         project_feed(active_vtec, expiry)
                 return
 
@@ -794,18 +798,18 @@ class NwwsRuntime:
                     if not _pre_cancel and not _pre_cont:
                         _pre_cancel = frozenset(t for t in _pre_track_ids if t)
                     if _pre_cancel:
-                        self.alert_tracker.remove_by_vtec_tracks(
+                        await self.alert_tracker.remove_by_vtec_tracks_async(
                             _pre_cancel, reason=f"nwws:{parsed.product_type}:pre-accept"
                         )
-                        self._remove_matching_ipaws_state(
+                        await self._remove_matching_ipaws_state(
                             code=_pre_same_code, same_locs=_pre_same_locs, reason="nwws:pre-accept"
                         )
-                        self._remove_shadowed_ern_state(
+                        await self._remove_shadowed_ern_state(
                             code=_pre_same_code, same_locs=_pre_same_locs, reason="nwws:pre-accept"
                         )
                     if _pre_cont:
                         _tid = next(iter(_pre_cont), None)
-                        self.alert_tracker.add_or_update(
+                        await self.alert_tracker.add_or_update_async(
                             ActiveAlert(
                                 id=f"NWWS:{_tid}"
                                 if _tid
@@ -825,7 +829,7 @@ class NwwsRuntime:
                         )
                 else:
                     _tid = next(iter(_pre_track_ids), None)
-                    self.alert_tracker.add_or_update(
+                    await self.alert_tracker.add_or_update_async(
                         ActiveAlert(
                             id=f"NWWS:{_tid}"
                             if _tid
@@ -1087,16 +1091,16 @@ class NwwsRuntime:
                         cancel_track_ids = frozenset(track_id for track_id in _nw_track_ids if track_id)
 
                     if cancel_track_ids:
-                        removed_n = self.alert_tracker.remove_by_vtec_tracks(
+                        removed_n = await self.alert_tracker.remove_by_vtec_tracks_async(
                             cancel_track_ids,
                             reason=f"nwws:{parsed.product_type}:{','.join(sorted(_nw_vtec_actions & {'CAN', 'EXP'}))}",
                         )
-                        self._remove_matching_ipaws_state(
+                        await self._remove_matching_ipaws_state(
                             code=_nw_same_code,
                             same_locs=_nw_same_locs,
                             reason=f"nwws:{parsed.product_type}:{','.join(sorted(_nw_vtec_actions & {'CAN', 'EXP'}))}",
                         )
-                        self._remove_shadowed_ern_state(
+                        await self._remove_shadowed_ern_state(
                             code=_nw_same_code,
                             same_locs=_nw_same_locs,
                             reason=f"nwws:{parsed.product_type}:{','.join(sorted(_nw_vtec_actions & {'CAN', 'EXP'}))}",
@@ -1135,9 +1139,9 @@ class NwwsRuntime:
                             same_locs=_nw_same_locs,
                             cycle_only=True,
                         )
-                        self.alert_tracker.add_or_update(_ae_nw_con)
-                        self.alert_tracker.mark_aired(_nw_tracker_id)
-                        self._remove_shadowed_ern_state(
+                        await self.alert_tracker.add_or_update_async(_ae_nw_con)
+                        await self.alert_tracker.mark_aired_async(_nw_tracker_id)
+                        await self._remove_shadowed_ern_state(
                             code=_nw_same_code,
                             same_locs=_nw_same_locs,
                             reason=f"nwws-continuation:{_nw_tracker_id}",
@@ -1174,9 +1178,9 @@ class NwwsRuntime:
                         same_locs=_nw_same_locs,
                         cycle_only=_nw_is_cycle_only,
                     )
-                    self.alert_tracker.add_or_update(_ae_nw)
-                    self.alert_tracker.mark_aired(_nw_tracker_id)
-                    self._remove_shadowed_ern_state(
+                    await self.alert_tracker.add_or_update_async(_ae_nw)
+                    await self.alert_tracker.mark_aired_async(_nw_tracker_id)
+                    await self._remove_shadowed_ern_state(
                         code=_nw_same_code,
                         same_locs=_nw_same_locs,
                         reason=f"nwws:{_nw_tracker_id}",

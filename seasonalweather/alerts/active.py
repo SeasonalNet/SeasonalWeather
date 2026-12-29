@@ -15,6 +15,7 @@ before statements, then low-priority service/PNS statements.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import re
@@ -323,7 +324,7 @@ class AlertTracker:
                 )
         return removed
 
-    def remove_matching_source(
+    async def remove_matching_source_async(
         self,
         *,
         source: str,
@@ -331,7 +332,10 @@ class AlertTracker:
         same_locs: list[str] | None = None,
         reason: str = "",
     ) -> int:
-        """Remove active alerts from one source matching code and SAME coverage."""
+        """Remove active alerts from one source matching code and SAME coverage.
+
+        Memory mutation stays on-loop; the SQLite replace is offloaded.
+        """
         source_u = (source or "").strip().upper()
         code_u = (code or "").strip().upper()
         wanted_locs = self._loc_set(same_locs)
@@ -359,7 +363,7 @@ class AlertTracker:
                 reason,
             )
         if removed:
-            self._persist()
+            await self._persist_async()
             self._emit_change(f"remove-matching:{source_u}:{reason}")
         return removed
 
@@ -377,8 +381,19 @@ class AlertTracker:
         if alert.watch_number is None:
             alert.watch_number = prev.watch_number
 
-    def add_or_update(self, alert: ActiveAlert, *, delivery: AlertDeliveryRow | None = None) -> None:
-        """Register or refresh an alert slot. Persists immediately."""
+    async def add_or_update_async(self, alert: ActiveAlert, *, delivery: AlertDeliveryRow | None = None) -> None:
+        """Loop-side admission with the SQLite replace offloaded off the event loop."""
+        previous = self._admit(alert, delivery)
+        try:
+            await self._persist_async(delivery=delivery)
+        except Exception:
+            if previous is not None:
+                self._alerts = previous
+            raise
+        self._emit_change(f"add-or-update:{alert.source}:{alert.id}")
+
+    def _admit(self, alert: ActiveAlert, delivery: AlertDeliveryRow | None) -> dict[str, ActiveAlert] | None:
+        """Mutate loop-owned memory only; returns the rollback snapshot when delivery is set."""
         prev = self._alerts.get(alert.id)
         if prev is not None:
             self._preserve_chronology(prev, alert)
@@ -386,22 +401,24 @@ class AlertTracker:
         previous = self._alerts.copy() if delivery is not None else None
         self._remove_shadowed_ern_relays_for(alert)
         self._alerts[alert.id] = alert
-        try:
-            self._persist(delivery=delivery)
-        except Exception:
-            if previous is not None:
-                self._alerts = previous
-            raise
-        self._emit_change(f"add-or-update:{alert.source}:{alert.id}")
+        return previous
 
-    def accept_delivery(self, alert: ActiveAlert, delivery: AlertDeliveryRow) -> bool:
-        if self._repo is None or alert.is_expired() or self._repo.has_delivery(delivery.revision):
+    async def accept_delivery_async(self, alert: ActiveAlert, delivery: AlertDeliveryRow) -> bool:
+        """Async-boundary acceptance with the ledger check and SQLite replace offloaded."""
+        if self._repo is None or alert.is_expired():
             return False
-        self.add_or_update(replace(alert, audio_path=None, delivery_revision=delivery.revision), delivery=delivery)
+        if await asyncio.to_thread(self._repo.has_delivery, delivery.revision):
+            return False
+        await self.add_or_update_async(
+            replace(alert, audio_path=None, delivery_revision=delivery.revision), delivery=delivery
+        )
         return True
 
-    def accept_terminal_delivery(self, delivery: AlertDeliveryRow, track_ids: set[str]) -> bool:
-        if self._repo is None or self._repo.has_delivery(delivery.revision):
+    async def accept_terminal_delivery_async(self, delivery: AlertDeliveryRow, track_ids: set[str]) -> bool:
+        """Async-boundary terminal acceptance with the ledger check and SQLite replace offloaded."""
+        if self._repo is None:
+            return False
+        if await asyncio.to_thread(self._repo.has_delivery, delivery.revision):
             return False
         previous = self._alerts
         self._alerts = {
@@ -410,7 +427,7 @@ class AlertTracker:
             if not (track_ids.intersection(alert.vtec_track_ids()) or key == delivery.alert_id)
         }
         try:
-            self._persist(delivery=delivery)
+            await self._persist_async(delivery=delivery)
         except Exception:
             self._alerts = previous
             raise
@@ -429,16 +446,17 @@ class AlertTracker:
             return alert
         return None
 
-    def remove(self, alert_id: str) -> bool:
-        """Remove by ID. Returns True if it existed."""
+    async def remove_async(self, alert_id: str) -> bool:
+        """Async-boundary remove with the SQLite replace offloaded."""
         existed = alert_id in self._alerts
         if existed:
             self._alerts.pop(alert_id)
-            self._persist()
+            await self._persist_async()
             self._emit_change(f"remove:{alert_id}")
         return existed
 
-    def mark_aired(self, alert_id: str) -> None:
+    async def mark_aired_async(self, alert_id: str) -> None:
+        """Async-boundary aired bookkeeping with the SQLite replace offloaded."""
         a = self._alerts.get(alert_id)
         if not a:
             return
@@ -447,7 +465,7 @@ class AlertTracker:
             a.first_aired = now_iso
         a.last_aired = now_iso
         a.airing_count += 1
-        self._persist()
+        await self._persist_async()
 
     def observe_delivery_output(self, revision: str, audio_path: str) -> ActiveAlert | None:
         alert = next((item for item in self._alerts.values() if item.delivery_revision == revision), None)
@@ -472,20 +490,22 @@ class AlertTracker:
         self._alerts[alert.id] = alert
         return None
 
-    def update_audio_path(self, alert_id: str, audio_path: str) -> None:
+    async def update_audio_path_async(self, alert_id: str, audio_path: str) -> None:
+        """Async-boundary audio-path update with the SQLite replace offloaded."""
         a = self._alerts.get(alert_id)
         if a:
             a.audio_path = audio_path
-            self._persist()
+            await self._persist_async()
             self._emit_change(f"update-audio:{alert_id}")
 
-    def update_script(self, alert_id: str, script_text: str) -> None:
+    async def update_script_async(self, alert_id: str, script_text: str) -> None:
+        """Async-boundary script update with the SQLite replace offloaded."""
         a = self._alerts.get(alert_id)
         if a:
             a.script_text = script_text
             a.audio_path = None
             a.delivery_revision = None
-            self._persist()
+            await self._persist_async()
             self._emit_change(f"update-script:{alert_id}")
 
     # ------------------------------------------------------------------ #
@@ -578,11 +598,25 @@ class AlertTracker:
             self._emit_change(f"purge-expired:{len(dead)}")
         return len(dead)
 
-    def remove_by_vtec_tracks(self, track_ids: set[str], reason: str = "") -> int:
-        """
-        Remove alerts whose VTEC contains any of the given track IDs.
-        Returns the number of entries removed.
-        """
+    async def purge_expired_async(
+        self,
+        now: dt.datetime | None = None,
+        *,
+        alert_ids: Collection[str] | None = None,
+    ) -> int:
+        """Async-boundary expiry purge with the SQLite replace offloaded."""
+        now = now or dt.datetime.now(dt.UTC)
+        allowed = set(alert_ids) if alert_ids is not None else None
+        dead = [aid for aid, a in self._alerts.items() if a.is_expired(now) and (allowed is None or aid in allowed)]
+        for aid in dead:
+            self._alerts.pop(aid)
+        if dead:
+            await self._persist_async()
+            self._emit_change(f"purge-expired:{len(dead)}")
+        return len(dead)
+
+    async def remove_by_vtec_tracks_async(self, track_ids: set[str], reason: str = "") -> int:
+        """Async-boundary VTEC-track removal with the SQLite replace offloaded."""
         removed = 0
         for aid in list(self._alerts.keys()):
             a = self._alerts.get(aid)
@@ -601,7 +635,7 @@ class AlertTracker:
                     )
                     break
         if removed:
-            self._persist()
+            await self._persist_async()
             self._emit_change(f"remove-by-vtec:{reason}")
         return removed
 
@@ -627,6 +661,24 @@ class AlertTracker:
             self._diagnose(exc)
             return 0
 
+    async def load_async(self) -> int:
+        """Async-boundary load with the SQLite read offloaded; construction stays on-loop."""
+        self._alerts = {}
+        if self._repo is None:
+            log.warning("AlertTracker: SQLite repository unavailable; active-alert state is memory-only")
+            return 0
+        try:
+            rows = await asyncio.to_thread(self._repo.load_active_alerts)
+            for raw in rows:
+                self._alerts[str(raw["id"])] = ActiveAlert(**raw)
+            if self._alerts:
+                log.info("AlertTracker: loaded %d entries from SQLite", len(self._alerts))
+            return len(self._alerts)
+        except Exception as exc:
+            log.exception("AlertTracker: SQLite load failed")
+            self._diagnose(exc)
+            return 0
+
     def _persist(self, *, delivery: AlertDeliveryRow | None = None, aired_revision: str | None = None) -> bool:
         if self._repo is None:
             if not self._warned_no_repo:
@@ -634,14 +686,7 @@ class AlertTracker:
                 self._warned_no_repo = True
             return False
         try:
-            now_iso = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
-            payload = []
-            for alert in self._alerts.values():
-                raw = asdict(alert)
-                raw["created_at"] = alert.created_at or now_iso
-                raw["updated_at"] = now_iso
-                payload.append(raw)
-            tracks = (track for alert in self._alerts.values() for track in alert.vtec_track_ids())
+            payload, tracks = self._persist_payload()
             return self._repo.replace_active_alerts(
                 payload,
                 delivery=delivery,
@@ -654,6 +699,48 @@ class AlertTracker:
             if delivery is not None or aired_revision is not None:
                 raise
             return False
+
+    async def _persist_async(
+        self, *, delivery: AlertDeliveryRow | None = None, aired_revision: str | None = None
+    ) -> bool:
+        """Build the snapshot on-loop, then offload the SQLite replace off the event loop.
+
+        Payload construction stays on the loop so a snapshot always reflects
+        loop-owned memory at admission time; only the repository write runs in
+        the worker thread. Error semantics mirror ``_persist``.
+        """
+        if self._repo is None:
+            if not self._warned_no_repo:
+                log.warning("AlertTracker: SQLite repository unavailable; legacy JSON fallback is disabled")
+                self._warned_no_repo = True
+            return False
+        payload, tracks = self._persist_payload()
+        try:
+            return await asyncio.to_thread(
+                self._repo.replace_active_alerts,
+                payload,
+                delivery=delivery,
+                active_tracks=tracks,
+                aired_revision=aired_revision,
+            )
+        except Exception as exc:
+            log.exception("AlertTracker: SQLite persist failed; legacy JSON fallback is disabled")
+            self._diagnose(exc)
+            if delivery is not None or aired_revision is not None:
+                raise
+            return False
+
+    def _persist_payload(self) -> tuple[list[dict[str, object]], list[str]]:
+        """Materialize the full-snapshot payload and VTEC tracks on the loop."""
+        now_iso = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
+        payload = []
+        for alert in self._alerts.values():
+            raw = asdict(alert)
+            raw["created_at"] = alert.created_at or now_iso
+            raw["updated_at"] = now_iso
+            payload.append(raw)
+        tracks = [track for alert in self._alerts.values() for track in alert.vtec_track_ids()]
+        return payload, tracks
 
     def _diagnose(self, exception: BaseException) -> None:
         sink = self._diagnostic_sink

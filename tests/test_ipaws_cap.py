@@ -52,8 +52,8 @@ def test_ipaws_render_failure_keeps_acceptance_and_releases_dedupe() -> None:
         _np_meta=lambda **_k: {},
         _render_and_push_interrupt_audio=AsyncMock(side_effect=RuntimeError("push failed")),
         _schedule_cycle_refill=Mock(),
-        _remove_shadowed_ern_state=Mock(),
-        alert_tracker=SimpleNamespace(add_or_update=Mock(), mark_aired=Mock()),
+        _remove_shadowed_ern_state=AsyncMock(),
+        alert_tracker=SimpleNamespace(add_or_update_async=AsyncMock(), mark_aired_async=AsyncMock()),
         discord=SimpleNamespace(alert_aired=Mock()),
         cfg=SimpleNamespace(
             policy=SimpleNamespace(toneout_product_types=()),
@@ -67,9 +67,9 @@ def test_ipaws_render_failure_keeps_acceptance_and_releases_dedupe() -> None:
         asyncio.run(runtime.air_full(ev))
 
     # Accepted before rendering; never claimed aired.
-    assert host.alert_tracker.add_or_update.call_count == 1
-    assert host.alert_tracker.add_or_update.call_args.args[0].audio_path is None
-    assert host.alert_tracker.mark_aired.call_count == 0
+    assert host.alert_tracker.add_or_update_async.call_count == 1
+    assert host.alert_tracker.add_or_update_async.call_args.args[0].audio_path is None
+    assert host.alert_tracker.mark_aired_async.call_count == 0
     assert host.discord.alert_aired.call_count == 0
     # Dedupe released so a retry can air.
     assert asyncio.run(reserve(["IPAWSFULL:abc123"], ttl_seconds=60)) == (True, None)

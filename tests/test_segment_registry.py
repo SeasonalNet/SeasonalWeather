@@ -640,7 +640,7 @@ def test_conductor_static_builder_dispatch_uses_validated_live_time_seam() -> No
         called.append("live")
         return 2.0
 
-    def fake_cached(_key: str) -> float:
+    async def fake_cached(_key: str) -> float:
         called.append("cached")
         return 3.0
 

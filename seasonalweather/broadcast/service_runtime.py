@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ..database.nws_backfill import recover_nws
 from ..database.postgresql import PostgresPreflightState
@@ -15,10 +15,15 @@ from ..nwws.source import (
     ProductSink,
     build_nwws_source,
 )
+from ..observability.event_loop_metrics import monitor_event_loop_lag
 from .station_feed_runtime import hydrate_persisted_alerts as _sf_hydrate_persisted_alerts
 from .station_feed_runtime import purge_legacy_synthetic_alerts as _sf_purge_legacy_synthetic_alerts
 from .station_feed_runtime import station_feed_housekeeping_run as _sf_station_feed_housekeeping_run
 from .station_feed_runtime import station_feed_housekeeping_stop as _sf_station_feed_housekeeping_stop
+
+if TYPE_CHECKING:
+    from ..lifecycle import TaskSupervisor
+    from ..observability.metrics import MetricsRegistry
 
 
 # Optional CAP (api.weather.gov/alerts/active)
@@ -171,8 +176,8 @@ class SeasonalWeatherServiceRuntime:
         _loaded = 0
         _purged = 0
         try:
-            _loaded = o.alert_tracker.load()
-            _purged = o.alert_tracker.purge_expired()
+            _loaded = await o.alert_tracker.load_async()
+            _purged = await o.alert_tracker.purge_expired_async()
             if o.alert_delivery is not None:
                 o._restore_alert_delivery_keys()
             log.info(
@@ -238,6 +243,13 @@ class SeasonalWeatherServiceRuntime:
             name="health_state",
             required=False,
         )
+        metrics = cast("MetricsRegistry | None", getattr(o, "metrics", None))
+        if metrics is not None:
+            _ = cast("TaskSupervisor", supervisor).create_task(
+                monitor_event_loop_lag(metrics),
+                name="event_loop_monitor",
+                required=False,
+            )
         replication = getattr(o, "archive_replication", None)
         if replication is not None and postgresql_archive_available:
             supervisor.create_task(

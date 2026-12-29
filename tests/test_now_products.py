@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import threading
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from seasonalweather.alerts.nws_api import NWSApi, NWSProduct, NWSProductReference
 from seasonalweather.alerts.product import parse_product_text
@@ -12,7 +15,6 @@ from seasonalweather.broadcast.now_runtime import NowRuntime
 from seasonalweather.config import load_config
 from seasonalweather.database.core import SeasonalDatabase
 from seasonalweather.database.inserts import CycleInsertRepository
-
 
 NOWLWX = """607
 FPUS71 KLWX 050008
@@ -52,7 +54,7 @@ Manning
 class _TargetResolver:
     def __init__(self, *, in_area: bool = True) -> None:
         self.in_area = in_area
-        self.expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=35)
+        self.expires = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=35)
 
     async def _nwws_same_targets_from_texts(self, primary: str, secondary: str):
         same = ["051099"] if self.in_area else []
@@ -167,7 +169,7 @@ def test_now_runtime_queues_persistent_expiring_routine_insert(tmp_path, monkeyp
     due_in_focus = host.cycle_insert_repo.list_due(
         placement="after_status",
         rotation_count=1,
-        now_iso=dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+        now_iso=dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat(),
         active_alert_focus=True,
     )
     assert [x["insert_id"] for x in due_in_focus] == [item["insert_id"]]
@@ -195,6 +197,44 @@ def test_now_out_of_area_update_cancels_overlapping_prior_insert(tmp_path, monke
     assert len(items) == 1
     assert items[0]["status"] == "cancelled"
     assert host.conductor.notifications == 2
+
+
+def test_now_cancellation_joins_upsert_and_notifies_conductor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    host = _host(tmp_path)
+    repo = host.cycle_insert_repo
+    upsert = repo.upsert_insert
+    parsed = parse_product_text(NOWLWX)
+    assert parsed is not None
+    monkeypatch.setattr("seasonalweather.broadcast.now_runtime.render_segment_wav", lambda *_args, **_kwargs: 5.0)
+    loop_thread = threading.get_ident()
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        finish = threading.Event()
+
+        def blocked_upsert(record: dict[str, object]) -> None:
+            assert threading.get_ident() != loop_thread
+            _ = loop.call_soon_threadsafe(started.set)
+            assert finish.wait(2)
+            upsert(record)
+
+        monkeypatch.setattr(repo, "upsert_insert", blocked_upsert)
+        operation = asyncio.create_task(NowRuntime(host).handle(parsed))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            _ = operation.cancel()
+            await asyncio.sleep(0)
+            assert not operation.done()
+            assert host.conductor.notifications == 0
+        finally:
+            finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await operation
+
+    asyncio.run(run())
+    assert len(repo.list_inserts()) == 1
+    assert host.conductor.notifications == 1
 
 
 def test_now_runtime_rejects_delayed_older_overlapping_product(tmp_path, monkeypatch) -> None:
@@ -293,7 +333,7 @@ class _BackfillApi:
 
 def test_now_api_backfill_queues_all_recent_products_once(tmp_path) -> None:
     host = _host(tmp_path)
-    now_utc = dt.datetime.now(dt.timezone.utc)
+    now_utc = dt.datetime.now(dt.UTC)
     recent_one = NWSProductReference(
         product_id="recent-one",
         issuance_time=(now_utc - dt.timedelta(minutes=5)).isoformat(),

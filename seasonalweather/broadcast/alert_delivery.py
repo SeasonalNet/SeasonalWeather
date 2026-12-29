@@ -55,17 +55,21 @@ class AlertDelivery:
         self.on_output = on_output
         self.wake = asyncio.Event()
 
-    def accept(self, alert: ActiveAlert, interrupt: AlertInterrupt) -> bool:
+    async def accept_async(self, alert: ActiveAlert, interrupt: AlertInterrupt) -> bool:
+        """Loop-side intent build with the tracker ledger check and persist offloaded."""
         delivery = self._intent(alert, interrupt)
-        return self._notice(delivery, self.tracker.accept_delivery(alert, delivery))
+        return self._notice(delivery, await self.tracker.accept_delivery_async(alert, delivery))
 
-    def accept_terminal(self, alert: ActiveAlert, interrupt: AlertInterrupt, *, track_ids: set[str]) -> bool:
+    async def accept_terminal_async(
+        self, alert: ActiveAlert, interrupt: AlertInterrupt, *, track_ids: set[str]
+    ) -> bool:
+        """Loop-side intent build with the tracker ledger check and persist offloaded."""
         if interrupt.full:
             raise ValueError("terminal alerts may only use the voice plane")
         delivery = self._intent(alert, interrupt)
         delivery.payload["terminal_tracks"] = sorted(track_ids)
         delivery.payload["terminal_script"] = alert.script_text
-        return self._notice(delivery, self.tracker.accept_terminal_delivery(delivery, track_ids))
+        return self._notice(delivery, await self.tracker.accept_terminal_delivery_async(delivery, track_ids))
 
     def _intent(self, alert: ActiveAlert, interrupt: AlertInterrupt) -> AlertDeliveryRow:
         identity = f"{interrupt.source}:{interrupt.key}:{alert.id}"
@@ -128,13 +132,13 @@ class AlertDelivery:
 
     async def run_one(self) -> bool:
         now = dt.datetime.now(dt.UTC).timestamp()
-        self.repository.prune_deliveries(now)
-        delivery = self.repository.next_delivery(now)
+        await asyncio.to_thread(self.repository.prune_deliveries, now)
+        delivery = await asyncio.to_thread(self.repository.next_delivery, now)
         if delivery is None:
             return False
         script = self._script(delivery)
         if script is None:
-            _ = self.repository.transition_delivery(delivery.revision, "pending", "superseded")
+            _ = await asyncio.to_thread(self.repository.transition_delivery, delivery.revision, "pending", "superseded")
             return True
         await self._deliver(delivery, script)
         return True
@@ -204,8 +208,12 @@ class AlertDelivery:
             )
         except Exception:
             if not submitting:
-                _ = self.repository.transition_delivery(
-                    revision, "pending", "pending", retry_at=dt.datetime.now(dt.UTC).timestamp() + 15
+                _ = await asyncio.to_thread(
+                    self.repository.transition_delivery,
+                    revision,
+                    "pending",
+                    "pending",
+                    retry_at=dt.datetime.now(dt.UTC).timestamp() + 15,
                 )
             log.exception(
                 "Alert delivery failed alert=%s revision=%s submission_started=%s",
@@ -215,9 +223,9 @@ class AlertDelivery:
             )
             return
         if not submitted:
-            _ = self.repository.transition_delivery(revision, "pending", "superseded")
+            _ = await asyncio.to_thread(self.repository.transition_delivery, revision, "pending", "superseded")
             return
-        _ = self.repository.transition_delivery(revision, "submitting", "submitted")
+        _ = await asyncio.to_thread(self.repository.transition_delivery, revision, "submitting", "submitted")
         if self.tracker.current_delivery(delivery) is not None:
-            self.tracker.update_audio_path(delivery.alert_id, str(path))
+            await self.tracker.update_audio_path_async(delivery.alert_id, str(path))
         log.info("Alert audio submitted alert=%s revision=%s", delivery.alert_id, revision)

@@ -2,27 +2,30 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
+from seasonalweather.tts import async_bridge
 from seasonalweather.tts.async_bridge import (
     EmbeddedExecutionPort,
     FinalizationEvidence,
-    _WorkerCompletion,
     _atomic_publication_replace,
     _completed_worker_result,
     _normalize_stop_result,
+    _WorkerCompletion,
     synthesize_async,
     synthesize_completed_wav_async,
 )
 from seasonalweather.tts.cancellation import SynthesisStop
 from seasonalweather.tts.models import SynthesisDisposition, SynthesisFailure
 from seasonalweather.tts.subprocess import ProcessFailure
-from seasonalweather.tts.tts import TTSCompatibilityError
+from seasonalweather.tts.tts import TTS, TTSCompatibilityError
 
 
 class FakeTTS:
@@ -55,6 +58,58 @@ class FakeTTS:
         if cancellation.is_set():
             return SimpleNamespace(disposition=SynthesisDisposition.CANCELLED)
         return SimpleNamespace(disposition=SynthesisDisposition.SUCCEEDED)
+
+
+@pytest.mark.parametrize("exit_mode", ("deadline", "rejected", "cancelled"))
+def test_capacity_wait_cleanup_is_offloaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_mode: str) -> None:
+    loop_thread = threading.get_ident()
+    cleaned: list[Path] = []
+
+    def remove_workspace(path: Path, *, ignore_errors: bool) -> None:
+        assert threading.get_ident() != loop_thread
+        shutil.rmtree(path, ignore_errors=ignore_errors)
+        cleaned.append(path)
+
+    monkeypatch.setattr(async_bridge, "shutil", SimpleNamespace(rmtree=remove_workspace))
+
+    async def run() -> None:
+        waiting = asyncio.Event()
+
+        def reserve(_request: object, _reservation_id: str, *, expires_at: dt.datetime) -> None:
+            if exit_mode == "rejected":
+                raise ProcessFailure("capability_rejected", "capacity unavailable")
+            waiting.set()
+
+        tts = FakeTTS()
+        monkeypatch.setattr(tts, "try_reserve_capacity", reserve, raising=False)
+        monkeypatch.setattr(tts, "capability_check", SimpleNamespace(reserve=reserve), raising=False)
+        offset = -1 if exit_mode == "deadline" else 10
+        deadline = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=offset)
+        operation = asyncio.create_task(
+            synthesize_async(
+                cast(TTS, cast(object, tts)),
+                "capacity",
+                tmp_path / "capacity.wav",
+                purpose="routine",
+                deadline_at=deadline,
+            )
+        )
+        if exit_mode == "cancelled":
+            await asyncio.wait_for(waiting.wait(), 1)
+            _ = operation.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await operation
+        else:
+            result = await operation
+            expected = (
+                SynthesisFailure.CAPABILITY_REJECTED if exit_mode == "rejected" else SynthesisFailure.DEADLINE_EXPIRED
+            )
+            assert result.failure is expected
+        assert tts.calls == 0
+
+    asyncio.run(run())
+    assert len(cleaned) == 1
+    assert not cleaned[0].exists()
 
 
 def test_queue_delay_consumes_deadline_and_never_enters_tts(tmp_path: Path) -> None:

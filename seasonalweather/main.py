@@ -53,6 +53,7 @@ from .lifecycle import (
     PublicationFence,
     TaskSupervisor,
     WorkClass,
+    complete_before_cancel,
 )
 from .lifecycle_records import LifecycleRecordWriter, LifecycleStage
 from .liquidsoap_telnet import InterruptSuperseded, LiquidsoapTelnet
@@ -443,6 +444,7 @@ class Orchestrator:
             mark_insert_aired_fn=self._mark_cycle_insert_aired,
             mark_segment_aired_fn=self._mark_segment_aired,
             activity_context=lambda: self.reload_activities.async_activity(RELOAD_CONDUCTOR_ACTIVITY),
+            cycle_lock=self._cycle_lock,
         )
         self.alert_tracker.set_change_callback(self._on_alert_tracker_changed)
 
@@ -633,7 +635,7 @@ class Orchestrator:
 
     async def _wait_for_liquidsoap(self) -> None:
         for _ in range(60):
-            if self.telnet.ping():
+            if await asyncio.to_thread(self.telnet.ping):
                 log.info("Liquidsoap telnet is reachable")
                 return
             await asyncio.sleep(1)
@@ -831,20 +833,25 @@ class Orchestrator:
         )
         return hashlib.sha256(serialized.encode()).hexdigest()
 
-    def _send_guarded_interrupt(
+    async def _send_guarded_interrupt(
         self, path: Path, *, full: bool, meta: dict[str, str], before_push: Callable[[], bool]
     ) -> bool:
         plane = "full_alert" if full else "voice_alert"
         push = self.telnet.push_full_alert if full else self.telnet.push_voice_alert
 
+        loop = asyncio.get_running_loop()
+
+        async def check_current() -> bool:
+            return before_push()
+
         def prepare_send() -> bool:
-            if not before_push():
+            if not asyncio.run_coroutine_threadsafe(check_current(), loop).result():
                 return False
             self._record_publication(str(path), None, {**meta, "sw_plane": plane})
             return True
 
         try:
-            receipt = push(str(path), meta=meta, before_send=prepare_send)
+            receipt = await asyncio.to_thread(push, str(path), meta=meta, before_send=prepare_send)
         except InterruptSuperseded:
             return False
         if receipt is None:
@@ -868,6 +875,19 @@ class Orchestrator:
         After a successful push, only the guarded cycle reset may run.
         """
 
+        async with self._cycle_lock, self.publication_fence.enter():
+            return await complete_before_cancel(
+                self._push_admitted_interrupt(path, meta=meta, full=full, before_push=before_push)
+            )
+
+    async def _push_admitted_interrupt(
+        self,
+        path: Path,
+        *,
+        meta: dict[str, str] | None,
+        full: bool,
+        before_push: Callable[[], bool] | None,
+    ) -> bool:
         from .diagnostics.bindings import FOUNDATION_CODES
 
         def _notify_refill_after_failed_push() -> None:
@@ -881,96 +901,94 @@ class Orchestrator:
             except Exception:
                 log.debug("Cycle refill notification after failed interrupt push failed", exc_info=True)
 
-        wav_path = path
-        async with self._cycle_lock, self.publication_fence.enter():
-            mode = "full" if full else "voice"
-            if before_push is not None:
-                if not self._send_guarded_interrupt(path, full=full, meta=meta or {}, before_push=before_push):
-                    return False
-            elif full:
-                # Do not pre-flush or pre-skip the FULL/VOICE request queues here.
-                # On the Liquidsoap 2.3.x build seen in production, queue control
-                # discovery maps flush to flush_and_skip and exposes skip controls.
-                # Issuing those commands immediately before push can leave a
-                # pending skip on the source and make the replacement alert fall
-                # off after a tiny burst.  Keep cycle alive and rely on fallback
-                # priority (FULL > VOICE > cycle) for the actual interrupt.
-                try:
-                    if hasattr(self.telnet, "push_full_alert"):
-                        self.telnet.push_full_alert(str(wav_path), meta=meta)
-                    else:
-                        self.telnet.push_alert(str(wav_path), meta=meta)
-                except Exception as exc:
-                    _notify_refill_after_failed_push()
-                    self._diagnose_liquidsoap(
-                        FOUNDATION_CODES["liquidsoap.control_failed"],
-                        "Liquidsoap rejected a full-alert publication command.",
-                        exc,
-                    )
-                    raise
-            else:
-                # Same rule for VOICE updates: avoid same-plane skip/flush before
-                # push.  Stale queued VOICE material is less dangerous than
-                # dropping the live update after SAME/first audio frames.
-                try:
-                    if hasattr(self.telnet, "push_voice_alert"):
-                        self.telnet.push_voice_alert(str(wav_path), meta=meta)
-                    else:
-                        self.telnet.push_alert(str(wav_path), meta=meta)
-                except Exception as exc:
-                    _notify_refill_after_failed_push()
-                    self._diagnose_liquidsoap(
-                        FOUNDATION_CODES["liquidsoap.control_failed"],
-                        "Liquidsoap rejected a voice-alert publication command.",
-                        exc,
-                    )
-                    raise
-
-            # The interrupt is now admitted and available to the priority
-            # fallback.  Clear only the paused routine cycle source using the
-            # guarded repository alias; never touch FULL/VOICE queue controls.
-            # Then hold the conductor so it cannot rebuild a stale backlog while
-            # Liquidsoap has the cycle source paused.
+        mode = "full" if full else "voice"
+        if before_push is not None:
+            if not await self._send_guarded_interrupt(path, full=full, meta=meta or {}, before_push=before_push):
+                return False
+        elif full:
+            # Do not pre-flush or pre-skip the FULL/VOICE request queues here.
+            # On the Liquidsoap 2.3.x build seen in production, queue control
+            # discovery maps flush to flush_and_skip and exposes skip controls.
+            # Issuing those commands immediately before push can leave a
+            # pending skip on the source and make the replacement alert fall
+            # off after a tiny burst.  Keep cycle alive and rely on fallback
+            # priority (FULL > VOICE > cycle) for the actual interrupt.
             try:
-                duration_s = wav_duration_seconds(Path(wav_path))
-            except Exception:
-                log.exception("Could not determine %s interrupt duration; using conservative hold", mode)
-                duration_s = 60.0
-
-            reset_ok = False
-            try:
-                reset_ok = bool(self.telnet.reset_cycle_safely())
-            except AttributeError:
-                reset_ok = False
+                if hasattr(self.telnet, "push_full_alert"):
+                    await asyncio.to_thread(self.telnet.push_full_alert, str(path), meta=meta)
+                else:
+                    await asyncio.to_thread(self.telnet.push_alert, str(path), meta=meta)
             except Exception as exc:
-                log.exception("Safe cycle reset failed after %s interrupt admission", mode)
+                _notify_refill_after_failed_push()
                 self._diagnose_liquidsoap(
-                    FOUNDATION_CODES["liquidsoap.publication_reconciliation"],
-                    "Liquidsoap cycle reset did not prove the post-publication state.",
+                    FOUNDATION_CODES["liquidsoap.control_failed"],
+                    "Liquidsoap rejected a full-alert publication command.",
                     exc,
                 )
-
-            if reset_ok:
-                try:
-                    self.conductor.notify_interrupt_started(
-                        duration_s=duration_s,
-                        reason=f"{mode}-interrupt",
-                    )
-                except AttributeError:
-                    pass
-                except Exception:
-                    # The alert is already admitted and the cycle reset already
-                    # happened.  Do not convert a conductor bookkeeping failure
-                    # into an alert push failure or trigger duplicate origination.
-                    log.exception("Could not start cycle interrupt hold after %s admission", mode)
-            else:
-                # Preserve alert delivery on mixed-version deployments, but make
-                # the stale-cycle risk explicit until radio.liq is updated and
-                # Liquidsoap restarted.
-                log.error(
-                    "Liquidsoap does not expose sw.cycle.reset; cycle freshness protection is disabled for this interrupt"
+                raise
+        else:
+            # Same rule for VOICE updates: avoid same-plane skip/flush before
+            # push.  Stale queued VOICE material is less dangerous than
+            # dropping the live update after SAME/first audio frames.
+            try:
+                if hasattr(self.telnet, "push_voice_alert"):
+                    await asyncio.to_thread(self.telnet.push_voice_alert, str(path), meta=meta)
+                else:
+                    await asyncio.to_thread(self.telnet.push_alert, str(path), meta=meta)
+            except Exception as exc:
+                _notify_refill_after_failed_push()
+                self._diagnose_liquidsoap(
+                    FOUNDATION_CODES["liquidsoap.control_failed"],
+                    "Liquidsoap rejected a voice-alert publication command.",
+                    exc,
                 )
-            return True
+                raise
+
+        # The interrupt is now admitted and available to the priority
+        # fallback.  Clear only the paused routine cycle source using the
+        # guarded repository alias; never touch FULL/VOICE queue controls.
+        # Then hold the conductor so it cannot rebuild a stale backlog while
+        # Liquidsoap has the cycle source paused.
+        try:
+            duration_s = await asyncio.to_thread(wav_duration_seconds, Path(path))
+        except Exception:
+            log.exception("Could not determine %s interrupt duration; using conservative hold", mode)
+            duration_s = 60.0
+
+        reset_ok = False
+        try:
+            reset_ok = bool(await asyncio.to_thread(self.telnet.reset_cycle_safely))
+        except AttributeError:
+            reset_ok = False
+        except Exception as exc:
+            log.exception("Safe cycle reset failed after %s interrupt admission", mode)
+            self._diagnose_liquidsoap(
+                FOUNDATION_CODES["liquidsoap.publication_reconciliation"],
+                "Liquidsoap cycle reset did not prove the post-publication state.",
+                exc,
+            )
+
+        if reset_ok:
+            try:
+                self.conductor.notify_interrupt_started(
+                    duration_s=duration_s,
+                    reason=f"{mode}-interrupt",
+                )
+            except AttributeError:
+                pass
+            except Exception:
+                # The alert is already admitted and the cycle reset already
+                # happened.  Do not convert a conductor bookkeeping failure
+                # into an alert push failure or trigger duplicate origination.
+                log.exception("Could not start cycle interrupt hold after %s admission", mode)
+        else:
+            # Preserve alert delivery on mixed-version deployments, but make
+            # the stale-cycle risk explicit until radio.liq is updated and
+            # Liquidsoap restarted.
+            log.error(
+                "Liquidsoap does not expose sw.cycle.reset; cycle freshness protection is disabled for this interrupt"
+            )
+        return True
 
     async def _render_and_push_interrupt_audio(
         self,
@@ -1164,11 +1182,11 @@ class Orchestrator:
             return (now_utc + dt.timedelta(minutes=duration_min)).isoformat()
         return (now_utc + dt.timedelta(hours=1)).isoformat()
 
-    def _remove_shadowed_ern_state(self, *, code: str | None, same_locs, reason: str) -> int:
+    async def _remove_shadowed_ern_state(self, *, code: str | None, same_locs, reason: str) -> int:
         """Remove ERN relay copies once authoritative CAP/NWWS/IPAWS state covers them."""
         removed = 0
         try:
-            removed += self.alert_tracker.remove_matching_source(
+            removed += await self.alert_tracker.remove_matching_source_async(
                 source="ERN",
                 code=code,
                 same_locs=list(same_locs or []),
@@ -1182,10 +1200,10 @@ class Orchestrator:
             log.exception("Station feed: failed removing ERN relay state reason=%s", reason)
         return removed
 
-    def _remove_matching_ipaws_state(self, *, code: str | None, same_locs, reason: str) -> int:
+    async def _remove_matching_ipaws_state(self, *, code: str | None, same_locs, reason: str) -> int:
         """Remove IPAWS active-cycle entries when a CAP/IPAWS cancel kills them."""
         try:
-            return self.alert_tracker.remove_matching_source(
+            return await self.alert_tracker.remove_matching_source_async(
                 source="IPAWS",
                 code=code,
                 same_locs=list(same_locs or []),

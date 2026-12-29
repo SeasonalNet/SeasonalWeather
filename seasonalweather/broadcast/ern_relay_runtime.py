@@ -221,7 +221,7 @@ class ErnRelayRuntime:
                     watch_number=None,
                 )
                 if service is not None:
-                    accepted = service.accept(
+                    accepted = await service.accept_async(
                         alert_entry,
                         AlertInterrupt(
                             source="ern-full",
@@ -235,7 +235,7 @@ class ErnRelayRuntime:
                         ),
                     )
                 else:
-                    host.alert_tracker.add_or_update(alert_entry)
+                    await host.alert_tracker.add_or_update_async(alert_entry)
                     log.info("AlertTracker: accepted ERN relay id=%s code=%s (audio pending)", relay_id, code)
             except Exception:
                 log.exception("AlertTracker: failed to accept ERN relay event=%s sender=%s", code, ev.sender)
@@ -268,8 +268,8 @@ class ErnRelayRuntime:
             host.last_product_desc = f"ERN {code}".strip()
             if relay_id:
                 try:
-                    host.alert_tracker.update_audio_path(relay_id, str(out_wav))
-                    host.alert_tracker.mark_aired(relay_id)
+                    await host.alert_tracker.update_audio_path_async(relay_id, str(out_wav))
+                    await host.alert_tracker.mark_aired_async(relay_id)
                 except Exception:
                     log.exception("AlertTracker: failed to confirm ERN airing id=%s", relay_id)
             else:

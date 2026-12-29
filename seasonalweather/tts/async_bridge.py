@@ -11,12 +11,14 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import CancelledError as ConcurrentCancelledError
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, TypeVar, cast
+from typing import Any, TypeVar, cast
 
+from ..lifecycle import complete_before_cancel
 from .cancellation import StopCause, SynthesisStop
 from .models import (
     BackendId,
@@ -365,7 +367,6 @@ async def synthesize_async(
             while reservation is None:
                 if clock() >= operation_deadline:
                     stop.expire()
-                    shutil.rmtree(workspace, ignore_errors=True)
                     return cast(SynthesisResult, _stop_result(request, StopCause.TIMED_OUT, started))
                 try:
                     reservation = tts.try_reserve_capacity(
@@ -379,14 +380,15 @@ async def synthesize_async(
                         "timed_out": SynthesisFailure.DEADLINE_EXPIRED,
                         "cancelled": SynthesisFailure.CANCELLED,
                     }.get(error.classification, SynthesisFailure.BACKEND_UNAVAILABLE)
-                    shutil.rmtree(workspace, ignore_errors=True)
                     return cast(SynthesisResult, _failure_result(request, failure, started))
                 if reservation is None:
                     await asyncio.sleep(min(0.01, max(0.001, operation_deadline - clock())))
         except (asyncio.CancelledError, ConcurrentCancelledError):
             stop.cancel()
-            shutil.rmtree(workspace, ignore_errors=True)
             raise
+        finally:
+            if reservation is None:
+                await complete_before_cancel(asyncio.to_thread(shutil.rmtree, workspace, ignore_errors=True))
 
     def finalization_fence(
         effective_request: SynthesisRequest = request,

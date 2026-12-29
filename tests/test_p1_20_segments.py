@@ -47,6 +47,10 @@ def _config() -> SimpleNamespace:
     )
 
 
+async def _purge_zero() -> int:
+    return 0
+
+
 async def _wait_for_command_status(
     command_store: CommandStore,
     command_id: str,
@@ -1026,7 +1030,7 @@ def test_required_refresher_isolates_commandless_ambiguity_and_keeps_running() -
             store=Store(),  # type: ignore[arg-type]
             cycle_builder=SimpleNamespace(),  # type: ignore[arg-type]
             tts=SimpleNamespace(),  # type: ignore[arg-type]
-            alert_tracker=SimpleNamespace(purge_expired=lambda: 0, get_cycle_alerts=lambda: []),
+            alert_tracker=SimpleNamespace(purge_expired_async=_purge_zero, get_cycle_alerts=lambda: []),
             ctx_fn=lambda: CycleContext(mode="normal", last_heightened_ago=None, last_product_desc=None),
             station_name="station",
             service_area_name="area",
@@ -3108,8 +3112,8 @@ def test_cycle_preview_matches_conductor_dynamic_order_and_is_read_only(tmp_path
     dynamic = {item["key"]: item for item in preview["segments"] if item["kind"] == "alert"}
     assert dynamic["_alert_a1"]["selected"] and dynamic["_alert_a1"]["eligible_to_air"]
     assert not dynamic["_alert_a2"]["selected"] and not dynamic["_alert_a2"]["eligible_to_air"]
-    assert conductor._push_tracker_alert("a1") > 0.0
-    assert conductor._push_tracker_alert("a2") == 0.0
+    assert asyncio.run(conductor._push_tracker_alert("a1")) > 0.0
+    assert asyncio.run(conductor._push_tracker_alert("a2")) == 0.0
     assert service.cycle_preview() == preview
     unsafe_target = tmp_path / "unsafe-alert.wav"
     unsafe_target.write_bytes(b"unsafe target")
@@ -3118,7 +3122,7 @@ def test_cycle_preview_matches_conductor_dynamic_order_and_is_read_only(tmp_path
     unsafe_preview = service.cycle_preview()
     unsafe_item = next(item for item in unsafe_preview["segments"] if item["key"] == "_alert_a1")
     assert not unsafe_item["selected"] and not unsafe_item["eligible_to_air"]
-    assert conductor._push_tracker_alert("a1") == 0.0
+    assert asyncio.run(conductor._push_tracker_alert("a1")) == 0.0
     assert [item["kind"] for item in preview["segments"] if item["key"].startswith("_")] == [
         "alert",
         "alert",
@@ -4062,7 +4066,7 @@ def test_stale_lkg_preview_matches_conductor_airability_and_placeholders_do_not(
     item = preview["segments"][0]
     assert item["freshness"] == "stale"
     assert item["selected"] and item["eligible_to_air"]
-    assert conductor._push_cached("obs") > 0.0
+    assert asyncio.run(conductor._push_cached("obs")) > 0.0
     assert pushed
 
     store.get("obs").is_placeholder = True

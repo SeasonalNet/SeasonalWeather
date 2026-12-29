@@ -533,7 +533,7 @@ class SegmentRefresher:
         """
         changed = False
         try:
-            purged = self._alert_tracker.purge_expired()
+            purged = await self._alert_tracker.purge_expired_async()
             if purged:
                 changed = True
                 log.info("SegmentRefresher: purged %d expired AlertTracker entries", purged)
