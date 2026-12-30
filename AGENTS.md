@@ -15,8 +15,8 @@ Just because a rule is not present here does not mean that it is allowed.
 ### 1) Respect runtime vs repository configuration
 
 - Repository defaults/examples live under `config/`.
-- Live runtime configuration lives outside the repo, typically at `/etc/seasonalweather/config.yaml`.
-- Do not assume editing `config/config.yaml` changes the running service.
+- Live runtime configuration is a host file mounted into the container at `/etc/seasonalweather/config.yaml` (see `compose.yaml` / `compose.production.yaml`).
+- Do not assume editing `config/config.yaml` changes the running container; the mounted host file is what the container reads.
 - When adding a new config key in code, update both:
   - the repo config example/default in `config/config.yaml`
   - the config loader/schema in `seasonalweather/config.py`
@@ -52,13 +52,15 @@ Just because a rule is not present here does not mean that it is allowed.
 
 ### 6) Be careful with service behavior
 
-- SeasonalWeather is managed by systemd.
+- SeasonalWeather is deployed with Docker Compose; the controller, workers, and Liquidsoap run as separate Compose services. The legacy systemd units and bare-metal bootstrap are retained only for migration reference.
 - After code changes, validate with at least:
   - `python -m py_compile ...` for touched Python files when practical
-  - `systemctl restart seasonalweather.service`
-  - `systemctl status seasonalweather.service -l --no-pager`
-- If changes affect generated audio/cycle state, a liquidsoap restart may also be appropriate:
-  - `systemctl restart seasonalweather-liquidsoap.service`
+  - `docker compose config --quiet` for Compose changes
+  - `docker compose restart controller` and `docker compose ps`
+  - `docker compose logs --tail=100 controller`
+- If changes affect generated audio/cycle state, restart the Liquidsoap Compose service too:
+  - `docker compose restart liquidsoap`
+- Do not use `docker compose down -v` against named volumes holding state, jobs, artifacts, or logs.
 
 ### 7) Prefer minimal, local fixes
 
@@ -82,14 +84,14 @@ Just because a rule is not present here does not mean that it is allowed.
 - `seasonalweather/main.py` — orchestration, local test origination, alert handling
 - `seasonalweather/config.py` — config loading and defaults
 - `seasonalweather/discord_log.py` — Discord webhook/embed presentation
-- `seasonalweather/logging_config.py` — central runtime/systemd logging policy
+- `seasonalweather/logging_config.py` — central runtime logging policy
 - `seasonalweather/broadcast/station_feed.py` — handled-alerts JSON output
 - `config/config.yaml` — repo example/default config
-- `scripts/wrappers/` — canonical runtime wrapper scripts installed to `/usr/local/bin/` by bootstrap; version-controlled here, do not regenerate inline
-- `scripts/preflight/` — preflight helper scripts installed to `/usr/local/sbin/` by bootstrap
-- `scripts/install-samedec.sh` — pinned Rust `samedec` installer used by bootstrap; keep version changes deliberate and documented
+- `scripts/wrappers/` — canonical runtime wrapper scripts copied into the worker images at `/usr/local/bin/` (see `Dockerfile.worker`); version-controlled here, do not regenerate inline. The legacy bootstrap also installs them on bare-metal hosts.
+- `scripts/preflight/` — preflight helper scripts installed to `/usr/local/sbin/` by the legacy bootstrap only.
+- `scripts/install-samedec.sh` — pinned Rust `samedec` installer used by the legacy bootstrap; the Docker images instead build `samedec` from the pinned crate release declared in `docker-bake.hcl`. Keep version changes deliberate and documented.
 - `tools/samegen/` contains the optional Rust SAME encoder. Keep the binary/crate name `samegen`, keep it dependency-light, and keep the Python SAME encoder as the safe fallback unless explicitly changing that contract.
-- `scripts/00-bootstrap.sh` — single deploy entry point; uses `install_repo_wrapper` to install from `scripts/wrappers/`; see `docs/runtime-wrappers.md`
+- `scripts/00-bootstrap.sh` — legacy bare-metal deploy entry point only; uses `install_repo_wrapper` to install from `scripts/wrappers/`. New deployments use Docker Compose (`compose.yaml` / `compose.production.yaml`); see `docs/runtime-wrappers.md`.
 
 ## Preferred change style
 
@@ -104,7 +106,7 @@ Just because a rule is not present here does not mean that it is allowed.
 Before considering a change complete, verify:
 
 - the code loads
-- the service restarts cleanly
+- the Compose stack restarts cleanly (`docker compose restart controller` / `docker compose up -d`)
 - handled-alerts JSON still renders valid objects
 - Discord logging still produces sane embeds when applicable
 - generated-audio housekeeping does not delete DB-referenced active/cycle audio
@@ -127,8 +129,7 @@ Before considering a change complete, verify:
 - Update a quality ratchet downward when debt is removed. Any new exception
   must use `quality/exceptions.toml` and include the rule, rationale, owner,
   scope, review date, and removal condition.
-- Image boundaries are currently declared not applicable. The first packet
-  that adds image definitions must replace that declaration with content rules.
+- Image boundaries are active in `quality/image-boundaries.toml`: the controller image (`Dockerfile`) and worker images (`Dockerfile.worker`, by profile) have separate ownership, dependency, and package-boundary rules. `make image-boundaries-check` verifies them.
 
 ## Diagnostic catalog governance
 

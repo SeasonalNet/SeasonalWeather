@@ -133,6 +133,10 @@ class WorkerArtifactRetentionService:
         self._last_success: dt.datetime | None = None
         self._blocked_passes = 0
 
+    @property
+    def paths(self) -> ArtifactStoragePaths:
+        return self._paths
+
     def health_snapshot(self) -> dict[str, int | str]:
         return {
             "last_success": self._last_success.isoformat() if self._last_success else "never",

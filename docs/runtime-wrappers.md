@@ -1,17 +1,18 @@
 # Runtime wrappers
 
-SeasonalWeather installs a small set of helper wrappers into `/usr/local/bin` during bootstrap.
-These wrappers are part of the deployed runtime contract and are version-controlled in
-`scripts/wrappers/` within this repo.
+SeasonalWeather ships a small set of helper wrappers at `/usr/local/bin` in
+the Docker images. These wrappers are part of the deployed runtime contract
+and are version-controlled in `scripts/wrappers/` within this repo.
 
 ## Source of truth
 
 - Repo source: `scripts/wrappers/`
-- Installed runtime path: `/usr/local/bin/`
-- Installer: `scripts/00-bootstrap.sh`
+- Image copies: `Dockerfile.worker` copies the wrappers into the worker images.
+- Legacy installer: `scripts/00-bootstrap.sh` installs them on bare-metal hosts.
 
-Do not hand-edit the installed copies on the target host and assume the repo now matches.
-If a wrapper needs to change, change the repo copy first and re-run bootstrap.
+Do not hand-edit the copies inside an image or on a legacy host and assume
+the repo now matches. If a wrapper needs to change, change the repo copy
+first, then rebuild the image (or re-run bootstrap on a legacy host).
 
 ## Installed wrappers
 
@@ -20,7 +21,8 @@ If a wrapper needs to change, change the repo copy first and re-run bootstrap.
 - `/usr/local/bin/dectalk-env`
 - `/usr/local/bin/dectalk-text2wav`
 
-Bootstrap installs these when `SEASONAL_DECTALK=1` is set.
+These are included in the `dectalk` worker image; the legacy bootstrap
+installs them when `SEASONAL_DECTALK=1` is set.
 
 The canonical DECtalk `say` path used by this repo is:
 
@@ -43,7 +45,8 @@ Relevant environment variables:
 - `/usr/local/bin/voicetext_paul_synth`
 - `/usr/local/bin/voicetext_paul_wineserver_kill`
 
-Bootstrap installs these when `SEASONAL_VOICETEXT_PAUL=1` is set.
+These are included in the `voicetext-paul` worker image; the legacy
+bootstrap installs them when `SEASONAL_VOICETEXT_PAUL=1` is set.
 
 The synth wrapper is invoked directly by the owning SeasonalWeather process and
 is expected to:
@@ -58,7 +61,9 @@ The wineserver-kill wrapper takes the same lock before calling `wineserver -k` s
 Repo-default VoiceText state uses the canonical SeasonalWeather state root under `/var/lib/seasonalweather`.
 Deployments that want alternate storage should redirect `/var/lib/seasonalweather` with a symlink or mount, rather than hardcoding the backing path into repo code or wrapper defaults.
 
-Fresh VoiceText installs also ship a persistent headless display service at `seasonalweather-voicetext-xvfb.service`, and the wrappers default `DISPLAY` to `:99`.
+Legacy bare-metal installs ship a persistent headless display service at
+`seasonalweather-voicetext-xvfb.service`, and the wrappers default `DISPLAY`
+to `:99`.
 
 Relevant environment variables:
 
@@ -81,9 +86,18 @@ Relevant environment variables:
 
 ## Deployment workflow
 
-SeasonalWeather's bootstrapper expects to run from a clone in a staging location, then rsyncs the repo into `/opt/seasonalweather/app`.
+New deployments use Docker Compose (`compose.yaml` / `compose.production.yaml`).
+The worker images already contain the wrappers; select a backend with a
+profile, for example:
 
-Example:
+```bash
+docker compose --profile dectalk up -d
+docker compose --profile voicetext-paul up -d
+```
+
+The legacy bare-metal bootstrapper, retained only for migration, expects to
+run from a clone in a staging location, then rsyncs the repo into
+`/opt/seasonalweather/app`:
 
 ```bash
 git clone https://git.seasonalnet.org/Seasonal_Currency/SeasonalWeather /tmp/SeasonalWeather
@@ -91,7 +105,7 @@ cd /tmp/SeasonalWeather
 sudo bash scripts/00-bootstrap.sh
 ```
 
-Optional backend installs:
+Optional legacy backend installs:
 
 ```bash
 SEASONAL_DECTALK=1 sudo -E bash scripts/00-bootstrap.sh
@@ -103,10 +117,11 @@ The repo copy at `/opt/seasonalweather/app/config/config.yaml` is only a templat
 
 ## VoiceText Paul display startup contract
 
-`voicetext_paul_synth` defaults to `DISPLAY=:99` and expects the
-`seasonalweather-voicetext-xvfb.service` unit to provide that local X socket.
-When `SEASONAL_VOICETEXT_PAUL=1` is used during bootstrap, the installer now
-adds a `seasonalweather.service.d/10-voicetext-paul.conf` drop-in so the main
+`voicetext_paul_synth` defaults to `DISPLAY=:99` and expects a headless X
+socket on that display. On legacy bare-metal installs, the
+`seasonalweather-voicetext-xvfb.service` unit provides it, and when
+`SEASONAL_VOICETEXT_PAUL=1` is used during bootstrap the installer adds a
+`seasonalweather.service.d/10-voicetext-paul.conf` drop-in so the main
 service is ordered after the headless display.
 
 If a deployment intentionally uses another display, set `VOICETEXT_PAUL_DISPLAY`
@@ -118,9 +133,17 @@ letting Wine abort without context.
 
 Fresh VoiceText Paul installs provision i386 architecture and install the 32-bit Wine stack because VoiceText Paul is a 32-bit Windows runtime. The wrapper defaults fresh prefixes to `VOICETEXT_PAUL_WINEARCH=win32`; operators may explicitly set `VOICETEXT_PAUL_WINEARCH=auto` only as a known-good fallback for a specific Wine build.
 
-Bootstrap also enables systemd lingering for the dedicated `voicetext` account with `loginctl enable-linger voicetext`. This keeps the user runtime stable for the Wine subprocesses instead of letting logind repeatedly tear down the account's runtime state between short-lived invocations.
+On legacy bare-metal installs, bootstrap also enables systemd lingering for
+the dedicated `voicetext` account with `loginctl enable-linger voicetext`.
+This keeps the user runtime stable for the Wine subprocesses instead of
+letting logind repeatedly tear down the account's runtime state between
+short-lived invocations.
 
-The Xvfb unit is started with access control disabled for this private local display, and the wrapper probes the display with `xdpyinfo` when available. If Wine fails after those preflight checks, the wrapper prints the tail of the saved Wine log into journald and preserves the full log under `/var/lib/seasonalweather/tmp/`.
+The Xvfb unit is started with access control disabled for this private local
+display, and the wrapper probes the display with `xdpyinfo` when available.
+If Wine fails after those preflight checks, the wrapper prints the tail of
+the saved Wine log into journald (legacy host) and preserves the full log
+under `/var/lib/seasonalweather/tmp/`.
 
 SeasonalWeather also serializes the Python-side VoiceText call path before invoking the wrapper. This avoids concurrent segment refresh jobs deleting or copying the shared `output.wav` while another synthesis is still returning from Wine.
 
@@ -138,7 +161,8 @@ Bootstrap accepts these optional variables when `SEASONAL_VOICETEXT_PAUL=1`:
 - `SEASONAL_VOICETEXT_PAUL_REFRESH=1`: replace an existing runtime from the configured source.
 - `SEASONAL_VOICETEXT_PAUL_SMOKE=0`: skip the post-install smoke test; not recommended.
 
-When enabled, bootstrap starts `seasonalweather-voicetext-xvfb.service` and runs
+On a legacy host, when enabled, bootstrap starts
+`seasonalweather-voicetext-xvfb.service` and runs
 a small VoiceText Paul synthesis before declaring the backend installed. If the
 smoke test fails, bootstrap exits non-zero rather than leaving a service that
 will immediately spam segment refresh failures. The smoke path uses multiple

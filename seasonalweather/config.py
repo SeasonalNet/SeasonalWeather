@@ -728,7 +728,7 @@ class DedupeConfig:
 
 @dataclass(frozen=True)
 class LogsRuntimeConfig:
-    """Runtime/systemd logging policy knobs."""
+    """Runtime logging policy knobs."""
 
     level: str = "INFO"
     color: str = "never"  # never|auto|always

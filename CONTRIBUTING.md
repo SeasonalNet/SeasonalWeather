@@ -50,12 +50,14 @@ add a production dependency without a demonstrated need and explicit review.
   level as long as you did not regress the codebase.
 
 Repository configuration under `config/` is an example/default. Live behavior
-normally comes from `/etc/seasonalweather/config.yaml`. When adding a config
+comes from the host configuration file mounted into the container at
+`/etc/seasonalweather/config.yaml` by Docker Compose. When adding a config
 key, update both `config/config.yaml` and `seasonalweather/config.py`, and
 document any required live-config action.
 
-Runtime wrapper sources live under `scripts/wrappers/`; installed copies under
-`/usr/local/bin/` are not the source of truth.
+Runtime wrapper sources live under `scripts/wrappers/`; the copies baked
+into the worker images at `/usr/local/bin/` (and, on legacy bare-metal
+installs, installed by the bootstrap) are not the source of truth.
 
 ## Required validation
 
@@ -170,10 +172,11 @@ table. Every active code requires a curated explanation. Run
 `diagnostics-check` after catalog edits; do not load canonical catalog content
 from mutable runtime paths.
 
-## Image-boundary activation
+## Image boundaries
 
-No Dockerfile or Compose definition exists at the v0.17.0 baseline.
-`make image-boundaries-check` verifies that this remains true and that the
-not-applicable declaration is unexpired. The first contribution that adds an
-image must replace `quality/image-boundaries.toml` with per-image dependency
-and authority assertions.
+Image boundaries are active in `quality/image-boundaries.toml`. The controller
+image (`Dockerfile`) and the worker images (`Dockerfile.worker`, selected by
+profile) have separate ownership, dependency-group, and package-boundary
+rules, including controller-owned native SAME tooling. `make
+image-boundaries-check` verifies those rules; revise them only deliberately
+when an image definition or its ownership changes.

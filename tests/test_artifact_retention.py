@@ -347,6 +347,41 @@ def test_retention_zero_max_bytes_is_unlimited(tmp_path: Path) -> None:
     assert not active_file.exists()
 
 
+def test_housekeeper_runs_bound_retention(tmp_path: Path) -> None:
+    # Regression: housekeeping accessed retention.paths, which the service
+    # stored privately, so every pass raised AttributeError and returned
+    # zero stats instead of evicting stale artifacts.
+    from types import SimpleNamespace
+
+    from seasonalweather.database.core import SeasonalDatabase
+    from seasonalweather.database.housekeeping import DatabaseHousekeeper
+
+    paths = _paths(tmp_path)
+    clock, repository, _job_id, _attempt_id = _committed(tmp_path, committed_at=NOW - dt.timedelta(seconds=3600))
+    active_file = _write_active(paths, "artifact-deadbeef.wav", age_seconds=3600)
+    retention = _retention(paths, repository, clock)
+    cfg = SimpleNamespace(
+        paths=SimpleNamespace(
+            work_dir=str(tmp_path),
+            audio_dir=str(tmp_path / "audio"),
+        ),
+        database=SimpleNamespace(
+            housekeeping=SimpleNamespace(
+                generated_audio_retention_seconds=3600,
+                generated_audio_max_bytes=0,
+            )
+        ),
+    )
+    housekeeper = DatabaseHousekeeper(cfg, SeasonalDatabase(path=str(tmp_path / "state.sqlite3")))
+    housekeeper.bind_retention(retention)
+
+    assert retention.paths.active == paths.active
+    stats = housekeeper._run_artifact_retention(NOW)
+
+    assert stats["artifact_retention_deleted_files"] == 1
+    assert not active_file.exists()
+
+
 def test_retire_rejects_non_committed_receipt(tmp_path: Path) -> None:
     _clock, _lifecycle, repository, service, _scheduler = _setup(tmp_path)
     admitted = service.admit(
