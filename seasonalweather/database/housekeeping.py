@@ -39,6 +39,15 @@ _GENERATED_AUDIO_GLOBS = (
     "rebcast_*.wav",
 )
 
+_ZERO_RETENTION_STATS: dict[str, int] = {
+    "artifact_retention_deleted_files": 0,
+    "artifact_retention_deleted_bytes": 0,
+    "artifact_retention_retired": 0,
+    "artifact_retention_blocked": 0,
+    "artifact_retention_staging_deleted": 0,
+    "artifact_retention_blobs_deleted": 0,
+}
+
 
 def _utc_now() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
@@ -83,6 +92,7 @@ class DatabaseHousekeeper:
         self._tmp_dir = Path(temporary_root) / "seasonalweather" if temporary_root else Path(cfg.paths.work_dir) / "tmp"
         self._maintenance: MaintenanceJobDelegator | None = None
         self._alert_tracker: Any | None = None
+        self._retention: Any | None = None
 
     def bind_maintenance(
         self,
@@ -101,6 +111,9 @@ class DatabaseHousekeeper:
 
     def bind_alert_tracker(self, alert_tracker: object) -> None:
         self._alert_tracker = alert_tracker
+
+    def bind_retention(self, retention: object) -> None:
+        self._retention = retention
 
     def _available_maintenance(self) -> MaintenanceJobDelegator | None:
         maintenance = self._maintenance
@@ -303,11 +316,29 @@ class DatabaseHousekeeper:
             stats["active_alerts_purged"] = self._alert_tracker.purge_expired(now, alert_ids=alert_ids)
         generated_stats = self._cleanup_generated_audio(now, allowed_refs=audio_refs)
         stats.update(generated_stats)
+        stats.update(self._run_artifact_retention(now))
         stats["tmp_files_deleted"] = self._cleanup_tmp_directory(now)
         stats["segment_placeholders_marked"] = self._reconcile_segments(allowed_refs=cycle_refs)
         if self._wal_checkpoint_enabled():
             stats["wal_checkpointed"] = self._wal_checkpoint()
         return stats
+
+    def _run_artifact_retention(self, now: dt.datetime) -> dict[str, int]:
+        retention = self._retention
+        if retention is None:
+            return dict(_ZERO_RETENTION_STATS)
+        try:
+            active_root = self._path_key(Path(retention.paths.active))
+            protected = {key for key in self._protected_audio_paths(now) if key.startswith(active_root + "/")}
+        except Exception:
+            # A partial reference inventory is not deletion authority.
+            log.exception("database housekeeping: failed to load protected artifact paths")
+            return dict(_ZERO_RETENTION_STATS)
+        try:
+            return dict(retention.run(protected_paths=protected))
+        except Exception:
+            log.exception("database housekeeping: worker artifact retention pass failed")
+            return dict(_ZERO_RETENTION_STATS)
 
     def _reconcile_publications(self, now: dt.datetime, publication_snapshot: Mapping[str, object] | None) -> int:
         if publication_snapshot is None:

@@ -190,10 +190,17 @@ class JobRepository:
         return self._job(row) if row is not None else None
 
     def find_committed_synthesis(self, job_type: JobType, dedupe_key: str, generation: int) -> JobRecord | None:
+        # A retired artifact receipt means the bytes were evicted by retention;
+        # replay must fall through to fresh admission (regeneration contract)
+        # instead of copying removed bytes.
         with self.database.connection() as conn:
             row = conn.execute(
                 """SELECT * FROM jobs WHERE job_type = ? AND dedupe_key = ?
                    AND config_generation = ? AND status = 'succeeded'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM artifact_publication_receipts
+                        WHERE job_id = jobs.job_id AND disposition = 'retired'
+                   )
                    ORDER BY finished_at DESC LIMIT 1""",
                 (job_type.value, dedupe_key, generation),
             ).fetchone()
@@ -1752,7 +1759,8 @@ class JobRepository:
         allowed = {
             "prepared": {"prepared", "promoted", "committed", "reconciliation_required", "superseded", "rejected"},
             "promoted": {"promoted", "committed", "reconciliation_required"},
-            "committed": {"committed"},
+            "committed": {"committed", "retired"},
+            "retired": {"retired"},
             "reconciliation_required": {"reconciliation_required", "promoted", "committed"},
             "rejected": {"rejected"},
             "superseded": {"superseded"},
@@ -1822,6 +1830,62 @@ class JobRepository:
                  ORDER BY job_id, attempt_id LIMIT ?
                 """,
                 (max(1, min(limit, 256)),),
+            ).fetchall()
+        return tuple(self._artifact_receipt(row) for row in rows)
+
+    def list_retirable_artifacts(
+        self, *, before: dt.datetime, limit: int = 256
+    ) -> tuple[ArtifactPublicationReceipt, ...]:
+        """Committed receipts whose job succeeded and whose commit predates ``before``."""
+        with self.database.connection() as conn:
+            rows = conn.execute(
+                """SELECT r.* FROM artifact_publication_receipts AS r
+                    JOIN jobs ON jobs.job_id = r.job_id
+                    WHERE r.disposition = 'committed' AND r.committed_at IS NOT NULL
+                      AND r.committed_at <= ? AND jobs.status = 'succeeded'
+                    ORDER BY r.committed_at, r.job_id, r.attempt_id LIMIT ?""",
+                (_iso(before), max(1, min(limit, 256))),
+            ).fetchall()
+        return tuple(self._artifact_receipt(row) for row in rows)
+
+    def retire_artifact_receipt(self, job_id: str, attempt_id: str, *, at: dt.datetime) -> ArtifactPublicationReceipt:
+        """Atomically mark a committed receipt retired (bytes evicted by retention)."""
+        with self.database.transaction() as conn:
+            job_row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+            if job_row is None:
+                raise KeyError(job_id)
+            existing = conn.execute(
+                "SELECT * FROM artifact_publication_receipts WHERE job_id = ? AND attempt_id = ?",
+                (job_id, attempt_id),
+            ).fetchone()
+            if existing is None:
+                raise KeyError((job_id, attempt_id))
+            if str(existing["disposition"]) != "committed" or str(job_row["status"]) != JobStatus.SUCCEEDED.value:
+                raise JobStoreConflictError("only committed receipts of succeeded jobs may be retired")
+            conn.execute(
+                "UPDATE artifact_publication_receipts SET disposition = 'retired' "
+                "WHERE job_id = ? AND attempt_id = ? AND disposition = 'committed'",
+                (job_id, attempt_id),
+            )
+            self._event(
+                conn,
+                job_id,
+                "artifact_retired",
+                _iso(at),
+                {"attempt_id": attempt_id, "target_key": str(existing["target_key"])},
+            )
+            row = conn.execute(
+                "SELECT * FROM artifact_publication_receipts WHERE job_id = ? AND attempt_id = ?",
+                (job_id, attempt_id),
+            ).fetchone()
+        return self._artifact_receipt(row)
+
+    def list_artifact_receipts(self, *, limit: int = 256, offset: int = 0) -> tuple[ArtifactPublicationReceipt, ...]:
+        """All artifact receipts in deterministic order, for bounded retention scans."""
+        with self.database.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM artifact_publication_receipts ORDER BY job_id, attempt_id LIMIT ? OFFSET ?",
+                (max(1, min(limit, 256)), max(0, int(offset))),
             ).fetchall()
         return tuple(self._artifact_receipt(row) for row in rows)
 

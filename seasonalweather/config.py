@@ -974,6 +974,9 @@ class DatabaseHousekeepingConfig:
     generated_audio_max_bytes: int
     tmp_file_grace_seconds: int
     wal_checkpoint: bool
+    worker_artifact_retention_seconds: int = 90
+    worker_artifact_scan_batch: int = 500
+    worker_artifact_max_bytes: int = 10_737_418_240
 
 
 @dataclass(frozen=True)
@@ -2709,6 +2712,9 @@ def _build_app_config(
             generated_audio_max_bytes=int(db_hk_raw.get("generated_audio_max_bytes", 1073741824)),
             tmp_file_grace_seconds=int(db_hk_raw.get("tmp_file_grace_seconds", 900)),
             wal_checkpoint=bool(db_hk_raw.get("wal_checkpoint", True)),
+            worker_artifact_retention_seconds=int(db_hk_raw.get("worker_artifact_retention_seconds", 90)),
+            worker_artifact_scan_batch=int(db_hk_raw.get("worker_artifact_scan_batch", 500)),
+            worker_artifact_max_bytes=int(db_hk_raw.get("worker_artifact_max_bytes", 10_737_418_240)),
         ),
     )
     jobs_raw = raw.get("jobs", {}) or {}

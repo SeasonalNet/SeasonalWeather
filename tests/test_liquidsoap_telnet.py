@@ -1,5 +1,7 @@
 import base64
+import time
 from pathlib import Path
+from typing import Any, cast
 
 from seasonalweather.liquidsoap_telnet import LiquidsoapTelnet
 
@@ -374,3 +376,86 @@ END
         "statuses": {7: "playing", 8: "ready", 9: "resolving"},
     }
     assert commands[-1] == "sw.publication.inventory"
+
+
+def test_send_does_not_read_unconditional_banner(monkeypatch) -> None:
+    tn = LiquidsoapTelnet("127.0.0.1", 1234)
+    events: list[tuple[str, object]] = []
+
+    class FakeSocket:
+        def __init__(self) -> None:
+            self._payload = iter([b"Liquidsoap 2.4.6\r\nEND\r\n", b""])
+
+        def sendall(self, data: bytes) -> None:
+            events.append(("sendall", data))
+
+        def recv(self, length: int) -> bytes:
+            events.append(("recv", length))
+            return next(self._payload)
+
+        def settimeout(self, value: float) -> None:
+            events.append(("settimeout", value))
+
+        def __enter__(self) -> "FakeSocket":
+            return self
+
+        def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "seasonalweather.liquidsoap_telnet.socket.create_connection",
+        lambda addr, timeout=None: FakeSocket(),
+    )
+
+    out = tn._send("version")
+
+    assert out == "Liquidsoap 2.4.6\r\nEND\r\n"
+    assert events[0][0] == "sendall", "no banner read may precede the command"
+
+
+def test_ping_requires_complete_protocol_response() -> None:
+    tn = LiquidsoapTelnet("127.0.0.1", 1234)
+
+    def stub_send(payload: str | None) -> None:
+        def fake_send(command: str, **_kwargs: object) -> str:
+            if payload is None:
+                raise RuntimeError("connection reset")
+            return payload
+
+        object.__setattr__(tn, "_send", fake_send)
+
+    stub_send("")
+    assert tn.ping() is False
+
+    stub_send("Liquidsoap 2.4.6\r\n")
+    assert tn.ping() is False, "partial response without END must not count as alive"
+
+    stub_send(None)
+    assert tn.ping() is False
+
+    stub_send("Liquidsoap 2.4.6\r\nEND\r\n")
+    assert tn.ping() is True
+
+    stub_send("Liquidsoap 2.4.6\r\nEND")
+    assert tn.ping() is True, "END as final line without trailing newline is complete"
+
+
+def test_recv_until_end_caps_timeout_to_remaining_deadline() -> None:
+    tn = LiquidsoapTelnet("127.0.0.1", 1234)
+    timeouts: list[float] = []
+
+    class TimeoutSocket:
+        def settimeout(self, value: float) -> None:
+            timeouts.append(value)
+
+        def recv(self, length: int) -> bytes:
+            raise TimeoutError
+
+    started = time.monotonic()
+    out = tn._recv_until_end(cast(Any, TimeoutSocket()), 0.3)
+    elapsed = time.monotonic() - started
+
+    assert out == ""
+    assert timeouts, "each receive must set an explicit timeout"
+    assert max(timeouts) <= 0.31, f"recv timeout exceeded remaining deadline: {timeouts}"
+    assert elapsed < 0.45, f"deadline not honored: elapsed={elapsed:.3f}s"

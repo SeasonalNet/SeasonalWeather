@@ -13,7 +13,7 @@ review_date = "2027-02-24"
 removal_condition = "Reduce whenever legacy files are materially changed; reach zero."
 
 [checks.lint]
-maximum = 481
+maximum = 479
 owner = "SeasonalWeather maintainers"
 rationale = "Initial v0.17.0 Ruff debt."
 scope = "seasonalweather/, tests/, and tools/"
@@ -53,7 +53,7 @@ review_date = "2027-02-24"
 removal_condition = "Review candidates and reduce the baseline when ownership is established."
 
 [checks.security]
-maximum = 94
+maximum = 93
 owner = "SeasonalWeather maintainers"
 rationale = "Initial v0.17.0 Bandit findings pending focused security review."
 scope = "seasonalweather/"

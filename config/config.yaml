@@ -704,6 +704,9 @@ database:
     generated_audio_max_bytes: 1073741824     # legacy compatibility value; never overrides live references
     tmp_file_grace_seconds: 900               # prune stale temp files after 15m
     wal_checkpoint: true
+    worker_artifact_retention_seconds: 90
+    worker_artifact_scan_batch: 500
+    worker_artifact_max_bytes: 10737418240
 
 # Controller-owned durable bounded jobs. This database is deliberately separate
 # from database.path and must be on a local filesystem (NFS/SMB are unsupported).

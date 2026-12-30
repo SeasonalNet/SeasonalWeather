@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING, Any
 from seasonalweather.configuration_reload.safe_point import PUBLICATION, WORKER_RESULT, ActivityRegistry
 from seasonalweather.lifecycle import WorkClass
 
+from .copy_claims import CopyClaimRegistry
 from .integration import ArtifactResultCoordinator, CurrentArtifactAuthority
 from .media import WavPolicy
 from .promotion import PromotionService
+from .retention import WorkerArtifactRetentionService
 from .service import ArtifactService
 from .staging import StagingService
 from .transport import ArtifactTransport, SharedVolumeArtifactTransport
@@ -27,6 +29,8 @@ class ControllerArtifactComposition:
     results: ArtifactResultCoordinator
     activities: ActivityRegistry
     transport: ArtifactTransport
+    retention: WorkerArtifactRetentionService
+    copy_claims: CopyClaimRegistry
 
 
 def build_controller_artifact_composition(
@@ -37,6 +41,9 @@ def build_controller_artifact_composition(
     maximum_bytes: int,
     maximum_duration_seconds: float = 900.0,
     metrics: MetricsRegistry | None = None,
+    retention_seconds: int = 90,
+    retention_scan_batch: int = 500,
+    retention_max_bytes: int = 10_737_418_240,
 ) -> ControllerArtifactComposition:
     """Compose P1-10 production owners without creating a worker process."""
 
@@ -79,7 +86,24 @@ def build_controller_artifact_composition(
         target_policy=target_policy,
         activity_context=lambda: activities.activity(WORKER_RESULT),
     )
-    return ControllerArtifactComposition(service=service, results=results, activities=activities, transport=transport)
+    copy_claims = CopyClaimRegistry()
+    retention = WorkerArtifactRetentionService(
+        paths,
+        repository,
+        retention_seconds=retention_seconds,
+        scan_batch=retention_scan_batch,
+        max_bytes=retention_max_bytes,
+        metrics=metrics,
+        copy_claims=copy_claims,
+    )
+    return ControllerArtifactComposition(
+        service=service,
+        results=results,
+        activities=activities,
+        transport=transport,
+        retention=retention,
+        copy_claims=copy_claims,
+    )
 
 
 def _identity(value: object) -> str | None:

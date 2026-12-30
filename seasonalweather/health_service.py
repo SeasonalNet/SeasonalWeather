@@ -499,7 +499,7 @@ def build_runtime_health_service(
     probes.append(ComponentProbe("conductor", True, conductor_probe))
 
     async def liquidsoap_probe() -> HealthComponent:
-        reachable = runtime.telnet.ping(timeout_seconds=min(timeout_seconds, 1.0))
+        reachable = await asyncio.to_thread(runtime.telnet.ping, timeout_seconds=min(timeout_seconds, 1.0))
         queue_details = {
             f"{name}_queue_depth": int(getattr(runtime, f"{name}_queue").qsize())
             for name in ("nwws", "cap", "ipaws", "ern")

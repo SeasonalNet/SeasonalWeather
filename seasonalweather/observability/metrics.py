@@ -827,6 +827,27 @@ def create_default_metrics() -> MetricsRegistry:
         labels=("stage", "reason"),
         max_series=64,
     )
+    registry.register_counter(
+        "seasonalweather_artifact_retention_deleted_files_total",
+        "Worker artifact files evicted by bounded retention.",
+        max_series=1,
+    )
+    registry.register_counter(
+        "seasonalweather_artifact_retention_deleted_bytes_total",
+        "Worker artifact bytes evicted by bounded retention.",
+        max_series=1,
+    )
+    registry.register_gauge(
+        "seasonalweather_artifact_retention_retained_bytes",
+        "Bytes retained during the latest worker artifact retention pass.",
+        max_series=1,
+    )
+    registry.register_counter(
+        "seasonalweather_artifact_retention_blocked_total",
+        "Worker artifact retention deferrals by bounded reason.",
+        labels=("reason",),
+        max_series=16,
+    )
     register_job_metrics(registry)
     register_lifecycle_metrics(registry)
     register_worker_metrics(registry)

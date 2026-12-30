@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 import uuid
 import wave
@@ -21,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
 
+from ..artifacts.copy_claims import CopyClaimRegistry
 from ..observability.metrics import MetricsRegistry
 from ..observability.tts_metrics import TtsMetricsCollector
 from .policies import JobType
@@ -197,6 +199,7 @@ class WorkerSynthesisClient:
         self._job_service: Any | None = None
         self._repository: Any | None = None
         self._active_root: Path | None = None
+        self._copy_claims: CopyClaimRegistry | None = None
         self._bound = False
         self._tts_metrics = TtsMetricsCollector(metrics) if metrics is not None else None
 
@@ -207,10 +210,12 @@ class WorkerSynthesisClient:
         repository: Any,
         active_root: Path,
         configuration_generation: int | None = None,
+        copy_claims: CopyClaimRegistry | None = None,
     ) -> None:
         self._job_service = job_service
         self._repository = repository
         self._active_root = Path(active_root)
+        self._copy_claims = copy_claims
         if configuration_generation is not None:
             self.configuration_generation = int(configuration_generation)
         self._bound = True
@@ -276,12 +281,18 @@ class WorkerSynthesisClient:
                 content_identity=content_identity,
             )
             job_id = await self._admit_synthesis(job_type, payload, deadline, dedupe_key, generation, revision)
-            await self._wait_for_result(
-                job_id=job_id,
-                output_path=output_path,
-                deadline=deadline,
-                cancellation=cancellation,
-            )
+            if self._copy_claims is not None:
+                self._copy_claims.begin(job_id, output_path)
+            try:
+                await self._wait_for_result(
+                    job_id=job_id,
+                    output_path=output_path,
+                    deadline=deadline,
+                    cancellation=cancellation,
+                )
+            finally:
+                if self._copy_claims is not None:
+                    self._copy_claims.complete(job_id)
         except BaseException:
             self._observe_worker_exception(
                 telemetry_request,
@@ -312,7 +323,7 @@ class WorkerSynthesisClient:
             raise WorkerJobUnavailable("worker job service is not bound")
         if revision is not None:
             committed = await asyncio.to_thread(repository.find_committed_synthesis, job_type, dedupe_key, generation)
-            if committed is not None:
+            if committed is not None and await self._committed_source_usable(committed):
                 return str(committed.job_id)
         admission = await asyncio.to_thread(
             job_service.admit,
@@ -323,6 +334,29 @@ class WorkerSynthesisClient:
             config_generation=generation,
         )
         return str(admission.job.job_id)
+
+    async def _committed_source_usable(self, committed: Any) -> bool:
+        """Replay is only usable when a committed receipt still has its bytes.
+
+        A job can be ``succeeded`` while its active WAV was evicted (e.g.
+        retention unlinked before retiring, or a non-retirement deletion).
+        Returning such a job would resolve a retry to the same missing WAV,
+        so fall through to fresh admission instead.
+        """
+        repository, active_root = self._repository, self._active_root
+        if repository is None or active_root is None:
+            return False
+        receipt = await asyncio.to_thread(
+            repository.artifact_receipt, committed.job_id, str(committed.attempt_id or "")
+        )
+        if receipt is None or receipt.disposition != "committed":
+            return False
+        source = active_root / receipt.target_key
+        try:
+            metadata = source.stat(follow_symlinks=False)
+        except OSError:
+            return False
+        return stat.S_ISREG(metadata.st_mode)
 
     def _observe_worker_request(self, request: Any) -> None:
         if self._tts_metrics is not None:
@@ -457,6 +491,11 @@ class WorkerSynthesisClient:
         raise WorkerJobUnavailable("worker synthesis was cancelled")
 
     async def _copy_committed_artifact(self, job: Any, output_path: Path) -> None:
+        # Regeneration contract: retention may retire a committed artifact
+        # receipt after the grace window. Retired receipts are excluded by
+        # find_committed_synthesis, so replay regenerates via fresh admission
+        # instead of copying evicted bytes. Historical receipts remain
+        # meaningful for provenance.
         attempt_id = str(job.attempt_id or "")
         repository = self._repository
         if repository is None or self._active_root is None:

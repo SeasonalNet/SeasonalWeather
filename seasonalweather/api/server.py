@@ -686,6 +686,9 @@ async def _run_api_server_impl(
             maximum_bytes=cfg.audio.generated_audio_policy.maximum_bytes,
             maximum_duration_seconds=cfg.audio.generated_audio_policy.maximum_duration_seconds,
             metrics=metrics_registry,
+            retention_seconds=cfg.database.housekeeping.worker_artifact_retention_seconds,
+            retention_scan_batch=cfg.database.housekeeping.worker_artifact_scan_batch,
+            retention_max_bytes=cfg.database.housekeeping.worker_artifact_max_bytes,
         )
         orch.artifact_service = artifact_composition.service
         orch.artifact_results = artifact_composition.results
@@ -699,6 +702,7 @@ async def _run_api_server_impl(
                 generation_provider=lambda: orch.configuration_generation,
                 availability_provider=lambda: _maintenance_worker_available(orch.capability_registry),
             )
+            orch.db_housekeeper.bind_retention(artifact_composition.retention)
         set_station_feed_maintenance(
             MaintenanceJobDelegator(
                 job_service=job_service,
@@ -713,6 +717,7 @@ async def _run_api_server_impl(
                 repository=job_service.repository,
                 active_root=artifact_composition.transport.paths.active,
                 configuration_generation=orch.configuration_generation,
+                copy_claims=artifact_composition.copy_claims,
             )
         scheduler = JobScheduler(
             job_service.repository,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -442,6 +443,74 @@ def test_required_worker_capabilities_are_bounded_without_silent_truncation(
             capability_registry=capability_registry,
             required_capabilities=tuple(f"capability.test.{index:02d}" for index in range(65)),
         )
+
+
+def test_liquidsoap_probe_offloads_ping_off_event_loop(tmp_path: Path) -> None:
+    main_thread_id = threading.get_ident()
+    ping_thread_ids: list[int] = []
+
+    class BlockingTelnet:
+        def ping(self, **_kwargs: Any) -> bool:
+            ping_thread_ids.append(threading.get_ident())
+            time.sleep(0.25)
+            return True
+
+    lifecycle = Lifecycle()
+    lifecycle.mark_running()
+    runtime = SimpleNamespace(
+        cfg=SimpleNamespace(
+            database=SimpleNamespace(enabled=False),
+            jobs=SimpleNamespace(enabled=False, required=False),
+            api=SimpleNamespace(auth=SimpleNamespace(mode=SimpleNamespace(value="static"))),
+            ipaws=SimpleNamespace(enabled=False),
+            ern=SimpleNamespace(enabled=False),
+        ),
+        database=None,
+        telnet=BlockingTelnet(),
+        tts=SimpleNamespace(availability=lambda: (True, "tts_available")),
+        health_state=SimpleNamespace(source_snapshot=lambda _source: None),
+        lifecycle=lifecycle,
+        _seg_store=SimpleNamespace(
+            health_snapshot=lambda: {
+                "count": 0,
+                "ready_count": 0,
+                "stale_count": 0,
+                "placeholder_count": 0,
+                "oldest_age_seconds": 0,
+            }
+        ),
+        _paths=lambda: (tmp_path,),
+    )
+    service = build_runtime_health_service(
+        runtime,
+        command_store=CommandStore(),
+        auth_service=None,
+    )
+
+    async def run() -> tuple[Any, int, list[int]]:
+        ticks = 0
+
+        async def ticker() -> None:
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        ticker_task = asyncio.create_task(ticker(), name="ticker")
+        try:
+            report = await service.collect()
+        finally:
+            ticker_task.cancel()
+            await asyncio.gather(ticker_task, return_exceptions=True)
+        return report, ticks, ping_thread_ids
+
+    report, ticks, observed_thread_ids = asyncio.run(run())
+    liquidsoap = next(component for component in report.components if component.name == "liquidsoap")
+
+    assert liquidsoap.state is ComponentState.HEALTHY
+    assert observed_thread_ids, "telnet.ping was never invoked"
+    assert observed_thread_ids != [main_thread_id], "ping ran on the event-loop thread"
+    assert ticks > 0, "event loop was blocked while ping executed"
 
 
 def test_runtime_report_is_truthful_bounded_and_secret_free(

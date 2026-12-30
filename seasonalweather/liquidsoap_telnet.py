@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
 import re
 import socket
@@ -14,6 +15,10 @@ log = logging.getLogger("seasonalweather.liquidsoap")
 
 # Liquidsoap telnet server typically ends a response with a line containing END
 _END_RE = re.compile(r"(?:\r?\n)END(?:\r?\n)", re.M)
+
+# Lenient END detection for liveness probes: accept END as the final line
+# even when the server closes without a trailing newline.
+_END_LINE_RE = re.compile(r"(?:\r?\n)END(?:\r?\n|$)")
 
 # Help output in many builds is shown as: "| command"
 _HELP_PIPE_RE = re.compile(r"^\s*\|\s*(.+?)\s*$")
@@ -128,20 +133,24 @@ class LiquidsoapTelnet:
         return "annotate:" + ",".join(parts) + ":" + base_uri
 
     def _recv_until_end(self, sock: socket.socket, deadline: float) -> str:
-        sock.settimeout(0.5)
         buf = bytearray()
-        end_at = time.time() + float(deadline)
-        while time.time() < end_at:
+        end_at = time.monotonic() + max(0.0, float(deadline))
+        while True:
+            remaining = end_at - time.monotonic()
+            if remaining <= 0:
+                break
+            # Cap each receive so the total read stays within the deadline.
+            sock.settimeout(min(0.5, remaining))
             try:
                 chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                buf.extend(chunk)
-                # decode loosely for delimiter detection
-                if _END_RE.search(buf.decode("utf-8", "ignore")):
-                    break
             except TimeoutError:
-                pass
+                continue
+            if not chunk:
+                break
+            buf.extend(chunk)
+            # decode loosely for delimiter detection
+            if _END_RE.search(buf.decode("utf-8", "ignore")):
+                break
         return buf.decode("utf-8", "replace")
 
     def _send(
@@ -158,19 +167,14 @@ class LiquidsoapTelnet:
 
         timeout = self.timeout if connect_timeout is None else max(0.05, min(float(connect_timeout), self.timeout))
         with socket.create_connection((self.host, self.port), timeout=timeout) as s:
-            # banner/prompt might exist; ignore
-            _ = self._recv_until_end(s, deadline=0.6)
-
             if before_send is not None and not before_send():
                 raise InterruptSuperseded
             # CRLF is safest for line protocol servers
             s.sendall((cmd + "\r\n").encode("utf-8"))
             out = self._recv_until_end(s, deadline=(read_deadline if read_deadline is not None else self.timeout))
 
-            try:
+            with contextlib.suppress(Exception):
                 s.sendall(b"quit\r\n")
-            except Exception:
-                pass
 
         # Don’t silently swallow liquidsoap failures.
         if "ERROR:" in out:
@@ -218,9 +222,9 @@ class LiquidsoapTelnet:
                 stripped
                 and not stripped.lower().startswith(("available commands", "type "))
                 and not stripped.startswith("END")
+                and re.match(r"^[A-Za-z0-9_.-]+(?:\s+.*)?$", stripped)
             ):
-                if re.match(r"^[A-Za-z0-9_.-]+(?:\s+.*)?$", stripped):
-                    add_payload(stripped)
+                add_payload(stripped)
 
         return cmds
 
@@ -630,11 +634,17 @@ class LiquidsoapTelnet:
         try:
             # Short response, good liveness probe
             timeout = 2.0 if timeout_seconds is None else max(0.05, min(float(timeout_seconds), 2.0))
-            self._send(
+            out = self._send(
                 "version",
                 read_deadline=timeout,
                 connect_timeout=timeout,
             )
-            return True
         except Exception:
             return False
+        # Require a complete protocol response: an empty or partial reply
+        # (e.g. from an expired read deadline) means the control plane is
+        # not demonstrably alive, so do not report success.
+        if not out.strip() or not _END_LINE_RE.search(out):
+            log.debug("Liquidsoap version probe returned an incomplete response")
+            return False
+        return True
