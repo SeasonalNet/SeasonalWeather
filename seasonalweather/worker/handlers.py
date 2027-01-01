@@ -112,7 +112,7 @@ class MaintenanceReconcileHandler:
     owned mutations.
     """
 
-    _MAX_DESCRIPTOR_BYTES = 131_072
+    _MAX_DESCRIPTOR_BYTES = 65_536
     _MAX_RECORDS = 10_000
     _MAX_RECORD_BYTES = 16_384
 

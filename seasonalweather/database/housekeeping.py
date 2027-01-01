@@ -102,11 +102,14 @@ class DatabaseHousekeeper:
         generation_provider: Callable[[], int] | None = None,
         availability_provider: Callable[[], bool] | None = None,
     ) -> None:
+        repository = getattr(job_service, "repository", None)
+        payload_max_bytes = getattr(repository, "payload_max_bytes", None)
         self._maintenance = MaintenanceJobDelegator(
             job_service=job_service,
             configuration_generation=configuration_generation,
             generation_provider=generation_provider,
             availability_provider=availability_provider,
+            payload_max_bytes=int(payload_max_bytes) if payload_max_bytes is not None else 65_536,
         )
 
     def bind_alert_tracker(self, alert_tracker: object) -> None:

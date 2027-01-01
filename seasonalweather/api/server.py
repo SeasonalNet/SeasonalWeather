@@ -709,6 +709,7 @@ async def _run_api_server_impl(
                 configuration_generation=orch.configuration_generation,
                 generation_provider=lambda: orch.configuration_generation,
                 availability_provider=lambda: _maintenance_worker_available(orch.capability_registry),
+                payload_max_bytes=cfg.jobs.payload_max_bytes,
             )
         )
         if isinstance(orch.synthesizer, WorkerSynthesisClient):

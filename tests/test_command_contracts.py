@@ -86,7 +86,7 @@ def test_command_validation_rejects_naive_time_secret_material_and_unbounded_res
     with pytest.raises(ValidationError):
         CommandResult(code="bad", message="bad", details={"authorization": "secret"})
     with pytest.raises(ValidationError):
-        CommandResult(code="bad", message="bad", details={"items": ["x"] * 33})
+        CommandResult(code="bad", message="bad", details={"items": ["x"] * 1_025})
 
 
 def test_command_relationships_distinguish_required_optional_and_finalization() -> None:

@@ -120,13 +120,13 @@ def _validate_bounded_json(value: Any, *, path: str = "details", depth: int = 0)
 
 
 def _validate_json_sequence(value: list[Any] | tuple[Any, ...], *, path: str, depth: int) -> list[Any]:
-    if len(value) > 32:
+    if len(value) > 1_024:
         raise ValueError(f"{path} contains too many items")
     return [_validate_bounded_json(item, path=f"{path}[]", depth=depth + 1) for item in value]
 
 
 def _validate_json_mapping(value: dict[Any, Any], *, path: str, depth: int) -> dict[str, Any]:
-    if len(value) > 32:
+    if len(value) > 64:
         raise ValueError(f"{path} contains too many keys")
     normalized: dict[str, Any] = {}
     for raw_key, item in value.items():

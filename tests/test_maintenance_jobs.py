@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 from seasonalweather.api.server import _maintenance_worker_available
 from seasonalweather.database.core import SeasonalDatabase
@@ -12,17 +16,42 @@ from seasonalweather.jobs.schemas import MaintenanceReconcilePayloadV1, Reconcil
 
 
 class _Admission:
-    def __init__(self, payload: dict[str, object]) -> None:
+    def __init__(self, payload: dict[str, object], job_id: str) -> None:
         self.payload = payload
+        self.job = SimpleNamespace(job_id=job_id)
+
+
+class _ResultRepository:
+    def __init__(self, service: _JobService) -> None:
+        self.service = service
+
+    def get(self, job_id: str) -> SimpleNamespace:
+        return SimpleNamespace(status=SimpleNamespace(value="succeeded"), job_id=job_id)
+
+    def result_payload(self, job_id: str) -> dict[str, object]:
+        payload: dict[str, Any] = self.service.jobs[job_id]
+        records = payload["descriptor"]["records"]
+        refs = [str(record["record_ref"]) for record in records]
+        return {
+            "target": payload["target"],
+            "inspected_count": len(records),
+            "changed_count": len(refs),
+            "changed_refs": refs,
+        }
 
 
 class _JobService:
     def __init__(self) -> None:
         self.calls: list[dict[str, object]] = []
+        self.jobs: dict[str, dict[str, Any]] = {}
+        self.repository = _ResultRepository(self)
 
     def admit(self, **kwargs: object) -> _Admission:
         self.calls.append(kwargs)
-        return _Admission(kwargs["payload"] if isinstance(kwargs["payload"], dict) else {})
+        job_id = f"job_{len(self.jobs) + 1}"
+        payload = kwargs["payload"] if isinstance(kwargs["payload"], dict) else {}
+        self.jobs[job_id] = payload
+        return _Admission(payload, job_id)
 
 
 def test_maintenance_delegator_writes_descriptor_and_admits_job(tmp_path: Path) -> None:
@@ -127,3 +156,51 @@ def test_housekeeper_can_bind_maintenance_delegator(tmp_path: Path) -> None:
 
     assert housekeeper._maintenance is not None
     assert housekeeper._maintenance.configuration_generation == 3
+    assert housekeeper._maintenance.payload_max_bytes == 65_536
+
+
+def test_maintenance_reconcile_chunks_over_64_records() -> None:
+    service = _JobService()
+    delegator = MaintenanceJobDelegator(job_service=service, configuration_generation=1)
+    records = [{"record_ref": f"ref_{index}", "changed": True} for index in range(130)]
+
+    result = asyncio.run(delegator.reconcile(target=ReconcileTarget.CYCLE_SEGMENTS, records=records))
+
+    assert result is not None
+    assert result.inspected_count == 130
+    assert result.changed_count == 130
+    assert len(result.changed_refs) == 130
+    # 130 records fit in one admitted job under the 1,024-item sequence
+    # bound and the payload byte bound.
+    assert len(service.calls) == 1
+    for call in service.calls:
+        payload = call["payload"]
+        assert isinstance(payload, dict)
+        assert len(payload["descriptor"]["records"]) <= 1_024
+        assert len(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()) <= 65_536
+
+
+def test_maintenance_reconcile_chunks_by_payload_bytes() -> None:
+    service = _JobService()
+    delegator = MaintenanceJobDelegator(job_service=service, configuration_generation=1, payload_max_bytes=1_024)
+    records = [{"record_ref": f"ref_{index}", "data": "x" * 200} for index in range(20)]
+
+    result = asyncio.run(delegator.reconcile(target=ReconcileTarget.CYCLE_SEGMENTS, records=records))
+
+    assert result is not None
+    assert result.inspected_count == 20
+    assert len(service.calls) > 1
+    for call in service.calls:
+        payload = call["payload"]
+        assert isinstance(payload, dict)
+        assert len(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()) <= 1_024
+
+
+def test_maintenance_submit_rejects_batch_over_1024_records() -> None:
+    service = _JobService()
+    delegator = MaintenanceJobDelegator(job_service=service)
+    records = [{"record_ref": f"ref_{index}"} for index in range(1_025)]
+
+    with pytest.raises(ValueError, match="per-job record bound"):
+        asyncio.run(delegator.submit(target=ReconcileTarget.CYCLE_SEGMENTS, records=records))
+    assert service.calls == []

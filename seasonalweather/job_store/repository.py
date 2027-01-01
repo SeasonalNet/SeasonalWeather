@@ -125,13 +125,18 @@ def _validate_json_string(value: str, path: str) -> None:
         raise JobStoreValidationError(f"{path} contains prohibited data")
 
 
+# Serialized payload size (payload_max_bytes) is the real DoS bound;
+# this count cap only guards pathological many-tiny-items payloads.
+_MAX_JSON_ITEMS = 1_024
+
+
 def _validate_json_sequence(
     value: list[Any] | tuple[Any, ...],
     *,
     path: str,
     depth: int,
 ) -> None:
-    if len(value) > 64:
+    if len(value) > _MAX_JSON_ITEMS:
         raise JobStoreValidationError(f"{path} contains too many items")
     for item in value:
         _validate_json(item, path=f"{path}[]", depth=depth + 1)
