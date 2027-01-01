@@ -184,6 +184,8 @@ class _SlixmppOutputContainmentFilter(logging.Filter):
 class _AnsiFormatter(logging.Formatter):
     """ANSI presentation formatter; never mutates the original LogRecord."""
 
+    _EXTRA_FIELDS = StructuredJsonFormatter._EXTRA_FIELDS
+
     def format(self, record: logging.LogRecord) -> str:
         colored = copy.copy(record)
         level_color = _LEVEL_COLORS.get(str(record.levelname).upper(), "")
@@ -198,7 +200,21 @@ class _AnsiFormatter(logging.Formatter):
                 parts[0] = f"{_DIM}{parts[0]}"
                 parts[1] = f"{parts[1]}{_RESET}"
                 rendered = " ".join(parts)
+        extras = " ".join(
+            f"{field}={_bounded_extra_value(getattr(record, field, None))}"
+            for field in self._EXTRA_FIELDS
+            if _bounded_extra_value(getattr(record, field, None))
+        )
+        if extras:
+            rendered = f"{rendered} [{extras}]" if rendered else f"[{extras}]"
         return rendered
+
+
+def _bounded_extra_value(value: object) -> str:
+    if value is None:
+        return ""
+    text = _redact_secret_values(str(value))[:256]
+    return "".join(character for character in text if character.isprintable() and not character.isspace())
 
 
 class _OptionalOutputHandler(logging.Handler):

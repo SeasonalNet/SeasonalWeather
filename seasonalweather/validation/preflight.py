@@ -198,6 +198,20 @@ class ProbeExecutor(Protocol):
     ) -> tuple[ProbeObservation, ProbeFailureKind | None]: ...
 
 
+class _ProbeOutput(Protocol):
+    def send(self, value: object) -> None: ...
+
+    def close(self) -> None: ...
+
+
+class _ProbeReceiver(Protocol):
+    def recv(self) -> object: ...
+
+    def poll(self) -> bool: ...
+
+    def close(self) -> None: ...
+
+
 class _ProcessHandle(Protocol):
     @property
     def pid(self) -> int | None: ...
@@ -214,7 +228,7 @@ class _ProcessHandle(Protocol):
 class _SpawnProbeExecutor:
     """Dedicated safe-start helper; worker-target injection is test-only."""
 
-    def __init__(self, worker_target: Callable[[ProbeSpecification, Connection], None] | None = None) -> None:
+    def __init__(self, worker_target: Callable[[ProbeSpecification, _ProbeOutput], None] | None = None) -> None:
         self._worker_target = worker_target or _framework_worker
 
     async def observe(
@@ -222,6 +236,18 @@ class _SpawnProbeExecutor:
         probe: PreflightProbe,
         monotonic: Callable[[], float],
     ) -> tuple[ProbeObservation, ProbeFailureKind | None]:
+        if self._worker_target is _framework_worker:
+            try:
+                observation = await asyncio.wait_for(
+                    asyncio.to_thread(_dispatch_framework_probe, probe.specification),
+                    timeout=probe.timeout_seconds,
+                )
+                return _validated_worker_observation(observation), None
+            except TimeoutError:
+                return _failed_observation(ProbeFailureKind.TIMEOUT)
+            except (OSError, RuntimeError, TypeError, ValueError):
+                return _failed_observation(ProbeFailureKind.INTERNAL_FAILURE)
+
         context = multiprocessing.get_context("spawn")
         receiver, sender = context.Pipe(duplex=False)
         worker = context.Process(
@@ -251,9 +277,9 @@ class _SpawnProbeExecutor:
 
 
 def _process_group_worker(
-    target: Callable[[ProbeSpecification, Connection], None],
+    target: Callable[[ProbeSpecification, _ProbeOutput], None],
     specification: ProbeSpecification,
-    output: Connection,
+    output: _ProbeOutput,
 ) -> None:
     try:
         os.setsid()
@@ -374,7 +400,7 @@ def _signal_process_group(group_id: int, selected_signal: signal.Signals) -> Non
 
 
 def _consume_worker_message(
-    receiver: Connection,
+    receiver: _ProbeReceiver,
     ready: bool,
 ) -> tuple[bool, tuple[ProbeObservation, ProbeFailureKind | None] | None]:
     try:
@@ -392,7 +418,7 @@ def _consume_worker_message(
 
 
 def _drain_worker_messages(
-    receiver: Connection,
+    receiver: _ProbeReceiver,
     ready: bool,
 ) -> tuple[bool, tuple[ProbeObservation, ProbeFailureKind | None] | None]:
     while receiver.poll():
@@ -403,7 +429,7 @@ def _drain_worker_messages(
 
 
 async def _poll_worker(
-    receiver: Connection,
+    receiver: _ProbeReceiver,
     worker: _ProcessHandle,
     *,
     deadline: float,

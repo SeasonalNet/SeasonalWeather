@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Protocol, cast, final
@@ -22,7 +23,9 @@ from ..swwp.constants import (
     ProtocolLimits,
 )
 from ..swwp.controller import CapabilityControllerPort, ControllerSession, WorkerDiagnosticPort
-from ..swwp.messages import Envelope
+from ..swwp.messages import Envelope, JobAssignmentPayload
+
+log = logging.getLogger("seasonalweather.api.worker_sessions")
 
 
 class WorkerSocket(Protocol):
@@ -121,17 +124,47 @@ class LiveWorkerSession:
         assignments = asyncio.create_task(self._assignment_loop(), name="swwp-worker-assignment-pump")
         watchdog = asyncio.create_task(self._watchdog_loop(), name="swwp-worker-watchdog")
         try:
-            await receiver
+            await self._supervise_tasks((receiver, assignments, watchdog))
         finally:
             self._stop.set()
-            for task in (assignments, watchdog):
-                _ = task.cancel()
-            _ = await asyncio.gather(assignments, watchdog, return_exceptions=True)
+            for task in (receiver, assignments, watchdog):
+                if not task.done():
+                    task.cancel()
+            results = await asyncio.gather(receiver, assignments, watchdog, return_exceptions=True)
+            for task, result in zip((receiver, assignments, watchdog), results, strict=True):
+                if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+                    log.error(
+                        "swwp_worker_session_task_exit task=%s session_id=%s error_type=%s",
+                        task.get_name(),
+                        self.session.session_id or "unknown",
+                        type(result).__name__,
+                        exc_info=(type(result), result, result.__traceback__),
+                    )
             self.session.transport_lost()
             with contextlib.suppress(Exception):
                 self.session.reconcile_missed_acknowledgments()
             with contextlib.suppress(Exception):
                 await self.websocket.close()
+
+    async def _supervise_tasks(self, tasks: tuple[asyncio.Task[object], ...]) -> None:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        failed = next(
+            (task for task in done if not task.cancelled() and task.exception() is not None),
+            None,
+        )
+        if failed is None:
+            return
+        exception = failed.exception()
+        if exception is not None:
+            log.error(
+                "swwp_worker_session_task_failed task=%s session_id=%s error_type=%s",
+                failed.get_name(),
+                self.session.session_id or "unknown",
+                type(exception).__name__,
+                exc_info=(type(exception), exception, exception.__traceback__),
+            )
+            with contextlib.suppress(Exception):
+                await self.websocket.close(code=1011, reason="worker session task failed")
 
     async def drain(self, *, deadline_at: dt.datetime, reason: str) -> None:
         if self.session.state is not ControllerState.ACTIVE:
@@ -139,7 +172,9 @@ class LiveWorkerSession:
         await self._send(self.session.request_drain(deadline_at=deadline_at, reason=reason))
         loop = asyncio.get_running_loop()
         monotonic_deadline = loop.time() + max(0.0, (deadline_at - self.clock()).total_seconds())
-        while self.session.state is ControllerState.DRAINING:
+        while True:
+            if self.session.state is not ControllerState.DRAINING:
+                return
             remaining = monotonic_deadline - loop.time()
             if remaining <= 0:
                 return
@@ -176,7 +211,22 @@ class LiveWorkerSession:
                 return
             assignment = self.session.assign_next()
             if assignment is not None:
-                await self._send(assignment)
+                try:
+                    await self._send(assignment)
+                except ProtocolCodecError as exc:
+                    payload = assignment.payload
+                    if isinstance(payload, JobAssignmentPayload):
+                        self.session.reject_unacknowledged_assignment(
+                            payload.lease,
+                            capability_names=payload.capability_requirements,
+                        )
+                        log.error(
+                            "swwp_assignment_delivery_failed job_id=%s attempt_id=%s category=%s disposition=released",
+                            payload.lease.job_id,
+                            payload.lease.attempt_id,
+                            exc.category.value,
+                        )
+                    raise
                 continue
             await asyncio.sleep(0.05)
 

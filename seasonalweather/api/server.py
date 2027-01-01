@@ -695,12 +695,14 @@ async def _run_api_server_impl(
         orch.worker_job_service = job_service
         orch.worker_repository = job_service.repository
         orch.worker_active_root = artifact_composition.transport.paths.active
+        maintenance_protocol_limits = ProtocolLimits(max_message_bytes=cfg.network.swwp.max_message_bytes)
         if orch.db_housekeeper is not None:
             orch.db_housekeeper.bind_maintenance(
                 job_service,
                 configuration_generation=orch.configuration_generation,
                 generation_provider=lambda: orch.configuration_generation,
                 availability_provider=lambda: _maintenance_worker_available(orch.capability_registry),
+                protocol_limits=maintenance_protocol_limits,
             )
             orch.db_housekeeper.bind_retention(artifact_composition.retention)
         set_station_feed_maintenance(
@@ -710,6 +712,7 @@ async def _run_api_server_impl(
                 generation_provider=lambda: orch.configuration_generation,
                 availability_provider=lambda: _maintenance_worker_available(orch.capability_registry),
                 payload_max_bytes=cfg.jobs.payload_max_bytes,
+                protocol_limits=maintenance_protocol_limits,
             )
         )
         if isinstance(orch.synthesizer, WorkerSynthesisClient):
@@ -795,7 +798,12 @@ async def _run_api_server_impl(
             candidate_store=candidate_store,
             repository=ReloadRepository(db),
             command_store=command_store,
-            validation_jobs=ValidationJobRunner(candidate_store, job_service, metrics=metrics_registry),
+            validation_jobs=ValidationJobRunner(
+                candidate_store,
+                job_service,
+                worker_backed=isinstance(orch.synthesizer, WorkerSynthesisClient),
+                metrics=metrics_registry,
+            ),
             resource_preparer=OrchestratorResourcePreparer(orch, orch.reload_activities),
             safe_points=SafePointCoordinator(
                 orch.reload_activities,

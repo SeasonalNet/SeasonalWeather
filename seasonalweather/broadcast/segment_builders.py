@@ -119,6 +119,7 @@ class SegmentProvenance:
     consecutive_failures: int = 0
     stale: bool = False
     placeholder: bool = False
+    conditional_absence: bool = False
     last_aired: str | None = None
     next_eligible_airtime: str | None = None
 
@@ -166,6 +167,7 @@ class SegmentProvenance:
             consecutive_failures=0,
             stale=False,
             placeholder=False,
+            conditional_absence=False,
             last_aired=self.last_aired,
             next_eligible_airtime=self.next_eligible_airtime,
         )
@@ -185,6 +187,7 @@ class SegmentProvenance:
             consecutive_failures=min(self.consecutive_failures + 1, 1_000_000),
             stale=self.stale,
             placeholder=self.placeholder,
+            conditional_absence=self.conditional_absence,
             last_aired=self.last_aired,
             next_eligible_airtime=self.next_eligible_airtime,
         )

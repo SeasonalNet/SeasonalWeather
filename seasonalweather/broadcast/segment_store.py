@@ -342,6 +342,7 @@ def _entry_from_payload(item: dict[str, Any]) -> SegmentEntry:
             last_successful_synthesis=payload.pop("last_successful_synthesis", None),
             source_reference=payload.pop("source_reference", None),
             last_error=payload.pop("last_error", None),
+            conditional_absence=bool(payload.pop("conditional_absence", False)),
             consecutive_failures=int(payload.pop("consecutive_failures", 0) or 0),
             last_aired=payload.pop("last_aired", None),
             next_eligible_airtime=payload.pop("next_eligible_airtime", None),
@@ -1790,11 +1791,16 @@ class SegmentStore:
         entries = tuple(self._published_entries.values())
         now = time.time()
         ages = [max(0.0, now - entry.last_updated_ts) for entry in entries if entry.last_updated_ts > 0]
+        stale_count = sum(entry.is_stale() for entry in entries)
+        conditional_empty_count = sum(
+            entry.provenance.conditional_absence and not entry.text and not entry.is_placeholder for entry in entries
+        )
         return {
             "count": len(entries),
             "ready_count": sum(segment_entry_eligible_to_air(entry) for entry in entries),
-            "stale_count": sum(entry.is_stale() for entry in entries),
+            "stale_count": stale_count,
             "placeholder_count": sum(entry.is_placeholder for entry in entries),
+            "conditional_empty_count": conditional_empty_count,
             "oldest_age_seconds": max(ages, default=0.0),
         }
 
@@ -1890,6 +1896,48 @@ class SegmentStore:
                 )
                 self._persist_unlocked()
                 log.debug("segment_store: marked placeholder key=%s", key)
+
+        async with self._lock:
+            await complete_before_cancel(asyncio.to_thread(write))
+
+    async def record_conditional_absence(
+        self,
+        key: str,
+        *,
+        title: str | None = None,
+        refresh_interval_s: int = 0,
+        max_age_s: int = 0,
+    ) -> None:
+        """Record an expected empty conditional segment without failure evidence."""
+
+        def write() -> None:
+            with self._entry_write():
+                existing = self._entries.get(key)
+                if existing is None:
+                    entry = SegmentEntry(
+                        key=key,
+                        title=title or key,
+                        text="",
+                        audio_path=str(self.audio_path_for(key)),
+                        duration_s=0.0,
+                        last_updated_ts=time.time(),
+                        refresh_interval_s=refresh_interval_s,
+                        max_age_s=max_age_s or refresh_interval_s,
+                        is_placeholder=False,
+                        provenance=SegmentProvenance(conditional_absence=True),
+                    )
+                else:
+                    entry = replace(
+                        existing,
+                        provenance=replace(
+                            existing.provenance,
+                            conditional_absence=True,
+                            last_error=None,
+                            consecutive_failures=0,
+                        ),
+                    )
+                self._entries[key] = entry
+                self._persist_unlocked()
 
         async with self._lock:
             await complete_before_cancel(asyncio.to_thread(write))

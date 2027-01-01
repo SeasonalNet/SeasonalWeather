@@ -12,6 +12,7 @@ from typing import Any
 from ..diagnostics.bindings import FOUNDATION_CODES
 from ..jobs.maintenance import MaintenanceJobDelegator
 from ..jobs.schemas import ReconcileTarget
+from ..swwp.constants import DEFAULT_LIMITS, ProtocolLimits
 from .assets import AudioAssetRepository
 from .commands import CommandRepository
 from .core import SeasonalDatabase
@@ -101,6 +102,7 @@ class DatabaseHousekeeper:
         configuration_generation: int = 0,
         generation_provider: Callable[[], int] | None = None,
         availability_provider: Callable[[], bool] | None = None,
+        protocol_limits: ProtocolLimits = DEFAULT_LIMITS,
     ) -> None:
         repository = getattr(job_service, "repository", None)
         payload_max_bytes = getattr(repository, "payload_max_bytes", None)
@@ -110,6 +112,7 @@ class DatabaseHousekeeper:
             generation_provider=generation_provider,
             availability_provider=availability_provider,
             payload_max_bytes=int(payload_max_bytes) if payload_max_bytes is not None else 65_536,
+            protocol_limits=protocol_limits,
         )
 
     def bind_alert_tracker(self, alert_tracker: object) -> None:

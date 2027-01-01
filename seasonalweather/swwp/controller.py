@@ -885,6 +885,22 @@ class ControllerSession(SessionMachine):
         self._work_port().request_cancellation(lease.job_id)
         return self._out(Cancel(lease=lease, deadline_at=deadline_at, reason=reason))
 
+    def reject_unacknowledged_assignment(self, lease: LeaseRef, *, capability_names: tuple[str, ...]) -> None:
+        """Release an assignment that was proven not to reach the worker."""
+        key = self._lease_key(lease)
+        if self.assignments.get(key) != "delivered":
+            return
+        if self.capabilities is not None:
+            self.capabilities.reject_unacknowledged(
+                lease,
+                category="protocol_error",
+                capability_names=capability_names,
+            )
+        else:
+            self.durable.reject_unacknowledged(lease)
+        self.assignments[key] = "rejected"
+        worker_event(self._metrics, "swwp_acknowledgments", kind="assignment", result="rejected")
+
     def reconcile_missed_acknowledgments(self) -> None:
         outstanding = sum(state == "delivered" for state in self.assignments.values())
         if outstanding:

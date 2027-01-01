@@ -15,7 +15,11 @@ from .preflight import (
 )
 
 
-def configured_preflight_probes(compiled: CompiledConfiguration) -> tuple[PreflightProbe, ...]:
+def configured_preflight_probes(
+    compiled: CompiledConfiguration,
+    *,
+    worker_backed: bool = False,
+) -> tuple[PreflightProbe, ...]:
     """Construct the shared P1-14 probe set without importing CLI authority."""
 
     if not compiled.valid or compiled.value is None:
@@ -23,7 +27,7 @@ def configured_preflight_probes(compiled: CompiledConfiguration) -> tuple[Prefli
     return (
         *_path_probes(compiled.value.get("paths")),
         *_job_database_separation_probes(compiled.value),
-        *_tts_probes(compiled.value.get("tts")),
+        *_tts_probes(compiled.value.get("tts"), worker_backed=worker_backed),
         *_api_probes(compiled.value.get("api")),
     )
 
@@ -91,7 +95,7 @@ def _operational_database_path(database: object, paths: object) -> object:
     return os.path.join(state_dir, "seasonalweather.sqlite3")
 
 
-def _tts_probes(tts: object) -> tuple[PreflightProbe, ...]:
+def _tts_probes(tts: object, *, worker_backed: bool = False) -> tuple[PreflightProbe, ...]:
     if not isinstance(tts, dict):
         return ()
     backend = tts.get("backend")
@@ -111,6 +115,10 @@ def _tts_probes(tts: object) -> tuple[PreflightProbe, ...]:
         "voicetext_paul": ("voicetext_paul_synth",),
         "spfy": ("/opt/spfy/bin/spfy_synth",),
     }
+    # Worker-backed local engines execute in the qualified worker image, not in
+    # the controller.  The live capability gate remains authoritative there.
+    if worker_backed:
+        return tuple(remote_probes)
     selected = commands.get(backend) if isinstance(backend, str) else None
     if not selected:
         return tuple(remote_probes)

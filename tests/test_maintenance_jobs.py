@@ -4,7 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -13,6 +13,7 @@ from seasonalweather.database.core import SeasonalDatabase
 from seasonalweather.database.housekeeping import DatabaseHousekeeper
 from seasonalweather.jobs.maintenance import MaintenanceJobDelegator
 from seasonalweather.jobs.schemas import MaintenanceReconcilePayloadV1, ReconcileTarget
+from seasonalweather.swwp.codec import decode, encode
 
 
 class _Admission:
@@ -170,9 +171,12 @@ def test_maintenance_reconcile_chunks_over_64_records() -> None:
     assert result.inspected_count == 130
     assert result.changed_count == 130
     assert len(result.changed_refs) == 130
-    # 130 records fit in one admitted job under the 1,024-item sequence
-    # bound and the payload byte bound.
-    assert len(service.calls) == 1
+    # SWWP's shared collection/result bound splits this into 64 + 64 + 2.
+    assert [len(cast(dict[str, Any], call["payload"])["descriptor"]["records"]) for call in service.calls] == [
+        64,
+        64,
+        2,
+    ]
     for call in service.calls:
         payload = call["payload"]
         assert isinstance(payload, dict)
@@ -201,6 +205,21 @@ def test_maintenance_submit_rejects_batch_over_1024_records() -> None:
     delegator = MaintenanceJobDelegator(job_service=service)
     records = [{"record_ref": f"ref_{index}"} for index in range(1_025)]
 
-    with pytest.raises(ValueError, match="per-job record bound"):
+    with pytest.raises(ValueError, match="shared SWWP record bound"):
         asyncio.run(delegator.submit(target=ReconcileTarget.CYCLE_SEGMENTS, records=records))
     assert service.calls == []
+
+
+def test_maintenance_wire_round_trip_uses_assignment_and_result_boundaries() -> None:
+    service = _JobService()
+    delegator = MaintenanceJobDelegator(job_service=service, configuration_generation=1)
+    records = [{"record_ref": f"ref_{index}", "changed": True} for index in range(86)]
+
+    result = asyncio.run(delegator.reconcile(target=ReconcileTarget.CYCLE_SEGMENTS, records=records))
+
+    assert result is not None
+    assert [len(payload["descriptor"]["records"]) for payload in service.jobs.values()] == [64, 22]
+    for job_id, payload in service.jobs.items():
+        assert decode(encode(delegator._wire_assignment(payload))).payload.message_type == "job"
+        result_payload = service.repository.result_payload(job_id)
+        assert decode(encode(delegator._wire_result(result_payload))).payload.message_type == "job_result"

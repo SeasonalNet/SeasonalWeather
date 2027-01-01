@@ -697,6 +697,7 @@ DEFAULT_SEGMENT_REGISTRY = SegmentRegistry(
             10,
             10,
             60,
+            metadata={"conditional_absence": True},
         ),
         _definition(
             "status",
@@ -729,6 +730,7 @@ DEFAULT_SEGMENT_REGISTRY = SegmentRegistry(
             40,
             1800,
             enablement=("spc", "enabled"),
+            metadata={"conditional_absence": True},
         ),
         _definition(
             "zfp",
@@ -777,6 +779,7 @@ DEFAULT_SEGMENT_REGISTRY = SegmentRegistry(
             100,
             1800,
             enablement=("offnt2", "enabled"),
+            metadata={"conditional_absence": True},
             focus_policy=SegmentFocusPolicy.DEFERRED,
             minimum_air_interval=30 * 60,
         ),

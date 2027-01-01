@@ -551,10 +551,11 @@ def build_runtime_health_service(
         count = int(snapshot["count"])
         stale = int(snapshot["stale_count"])
         placeholders = int(snapshot["placeholder_count"])
+        conditional_empty = int(snapshot.get("conditional_empty_count", 0))
         if count == 0:
             state = ComponentState.UNKNOWN
             reason = "segments_not_initialized"
-        elif stale or placeholders:
+        elif (stale - conditional_empty) > 0 or placeholders:
             state = ComponentState.DEGRADED
             reason = "segments_need_refresh"
         else:
@@ -571,6 +572,7 @@ def build_runtime_health_service(
                 "ready_count": int(snapshot["ready_count"]),
                 "stale_count": stale,
                 "placeholder_count": placeholders,
+                "conditional_empty_count": conditional_empty,
             },
         )
 

@@ -479,6 +479,21 @@ class SeasonalWeatherServiceRuntime:
                 required=False,
                 stop=o.db_housekeeper.stop,
             )
+        job_service = getattr(o, "worker_job_service", None)
+        if job_service is not None:
+            reconciliation_interval = max(
+                0.5,
+                float(getattr(o.cfg.jobs, "assignment_ack_seconds", 10)) / 2,
+            )
+            supervisor.create_task(
+                job_service.run_reconciliation_forever(interval_seconds=reconciliation_interval),
+                name="job_repository_reconciliation",
+                required=False,
+                stop=job_service.stop_reconciliation,
+                restart_factory=lambda: job_service.run_reconciliation_forever(
+                    interval_seconds=reconciliation_interval
+                ),
+            )
 
         supervisor.create_task(
             _sf_station_feed_housekeeping_run(),

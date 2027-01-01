@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
-from seasonalweather.database.nws_backfill import _completed_version, _forecast_resources, _recover_product
+from seasonalweather.database.nws_backfill import _completed_version, _forecast_resources, _recover_product, recover_nws
 from seasonalweather.database.postgresql_archive import ArchiveOrigin, ArchiveTable
 from seasonalweather.database.recent_backfill import RecoveryResource, archive_snapshot, recover_recent
 
@@ -108,6 +108,29 @@ def test_product_checkpoint_is_repaired_from_archive_alias(monkeypatch):
     archive.get.side_effect = [receipt, Mock()]
     assert _completed_version(archive, "id") == str(version)
     lookup.assert_not_called()
+
+
+def test_hwo_index_fetch_uses_no_limit_parameter(monkeypatch):
+    api = Mock(recovery_json=AsyncMock(return_value={"@graph": []}))
+    cfg = Mock()
+    cfg.cycle.fc.forecast_zones = []
+    cfg.cycle.primary_wfo = "LWX"
+    cfg.observations.stations = []
+    captured: list[list[RecoveryResource]] = []
+
+    async def fake_recover_recent(archive, resources):
+        captured.append(list(resources))
+
+    monkeypatch.setattr("seasonalweather.database.nws_backfill.recover_recent", fake_recover_recent)
+    asyncio.run(recover_nws(Mock(), api, cfg, []))
+    index = captured[-1][0]
+    assert index.key == "products:HWO:LWX"
+
+    async def fetch_index():
+        _ = await index.fetch()
+
+    asyncio.run(fetch_index())
+    api.recovery_json.assert_awaited_once_with("products/types/HWO/locations/LWX")
 
 
 def test_revalidation_returns_new_version_even_with_existing_checkpoint(monkeypatch):

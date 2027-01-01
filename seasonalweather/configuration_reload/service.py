@@ -504,6 +504,9 @@ class ConfigurationReloadService:
                 "candidate_source_manifest_sha256": row.get("source_manifest_sha256"),
                 "candidate_sha256": row.get("candidate_sha256"),
                 "candidate_identity_sha256": row.get("candidate_identity_sha256"),
+                "report_reference": row.get("report_reference"),
+                "report_sha256": row.get("report_sha256"),
+                "failure_category": rejected.code if rejected else "config_reload_failed",
                 "failure_code": rejected.code if rejected else "config_reload_failed",
                 "diagnostic_codes": list(rejected.diagnostic_codes) if rejected else [],
                 "failure_evidence": self._failure_evidence(error, rollback_error),
@@ -564,7 +567,12 @@ class ConfigurationReloadService:
         summary = _mapping(report_mapping.get("summary"))
         if not bool(summary.get("valid")) or (not request.dry_run and not bool(summary.get("preflight_ready"))):
             self.repository.transition(attempt_id, ReloadPhase.REJECTED, at=self._now(), finished_at=self._iso_now())
-            raise ReloadRejected("candidate_invalid", "Configuration candidate is not valid and ready for reload.")
+            diagnostic_codes = _report_diagnostic_codes(report_mapping)
+            raise ReloadRejected(
+                "candidate_invalid",
+                "Configuration candidate is not valid and ready for reload.",
+                diagnostic_codes=diagnostic_codes,
+            )
         warning_ids, warning_paths = _warnings(report_mapping)
         diff = build_reload_diff(
             old_compiled,
@@ -2533,6 +2541,28 @@ def _timestamp_or(value: object, fallback: dt.datetime) -> dt.datetime:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         return fallback
     return parsed.astimezone(dt.UTC)
+
+
+def _report_mapping_items(report: Mapping[str, object], key: str) -> tuple[Mapping[str, object], ...]:
+    value = report.get(key)
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, Mapping))
+
+
+def _report_diagnostic_codes(report: Mapping[str, object]) -> tuple[str, ...]:
+    """Collect stable issue and probe identifiers for durable reload failures."""
+    issue_codes = {
+        code for issue in _report_mapping_items(report, "issues") if isinstance(code := issue.get("code"), str) and code
+    }
+    probe_codes = {
+        f"probe:{identifier}"
+        for probe in _report_mapping_items(report, "probe_results")
+        if isinstance(identifier := probe.get("identifier"), str)
+        and isinstance(probe.get("status"), str)
+        and probe["status"] not in {"available", "skipped"}
+    }
+    return tuple(sorted(issue_codes | probe_codes))
 
 
 def _safe_mapping(value: Mapping[str, object], *, depth: int = 0) -> dict[str, object]:

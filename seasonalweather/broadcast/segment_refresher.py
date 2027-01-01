@@ -47,9 +47,11 @@ Wiring in main.py (summary)
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
-from collections.abc import Callable
-from typing import AsyncContextManager
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, suppress
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from ..alerts.active import AlertTracker
@@ -108,7 +110,7 @@ class SegmentRefresher:
         tick_s: float = _TICK_S,
         on_alert_segments_changed: Callable[[str], None] | None = None,
         on_warmup_complete: Callable[[], None] | None = None,
-        activity_context: Callable[[], AsyncContextManager[None]] | None = None,
+        activity_context: Callable[[], AbstractAsyncContextManager[None]] | None = None,
         diagnostic_sink: object | None = None,
     ) -> None:
         self._store = store
@@ -214,13 +216,11 @@ class SegmentRefresher:
             await self._sync_alert_segments(requested=alert_sync_requested)
 
             # Sleep until next tick or woken by trigger_immediate
-            try:
+            with suppress(TimeoutError):
                 await asyncio.wait_for(
                     self._wake_event.wait(),
                     timeout=self._tick_s,
                 )
-            except TimeoutError:
-                pass
 
     # ------------------------------------------------------------------
     #  Cold-start population
@@ -249,7 +249,8 @@ class SegmentRefresher:
         outcome = None
         if callable(reconcile):
             try:
-                outcome = await reconcile(key)
+                value = reconcile(key)
+                outcome = await value if inspect.isawaitable(value) else value
             except Exception:
                 log.exception("SegmentRefresher: commandless ambiguity reconciliation failed key=%s", key)
                 self._diagnose(
@@ -287,7 +288,8 @@ class SegmentRefresher:
             return
         for key in tuple(self._deferred_ambiguities):
             try:
-                outcome = await reconcile(key)
+                value = reconcile(key)
+                outcome = await value if inspect.isawaitable(value) else value
             except Exception:
                 log.exception("SegmentRefresher: deferred ambiguity retry failed key=%s", key)
                 self._diagnose(
@@ -488,14 +490,31 @@ class SegmentRefresher:
         )
 
         if candidate is None:
+            record_absence = getattr(self._store, "record_conditional_absence", None)
+            conditional = definition.policy_metadata.get("conditional_absence") is True
+            if conditional and callable(record_absence):
+                await cast(
+                    Awaitable[Any],
+                    record_absence(
+                        key,
+                        title=self._registry.title_for(key, key),
+                        refresh_interval_s=self._registry.refresh_cadence(key),
+                        max_age_s=self._registry.max_age(key),
+                    ),
+                )
+                log.debug("SegmentRefresher: key=%s conditionally absent", key)
+                return
             record_failure = getattr(self._store, "record_failure", None)
             if callable(record_failure):
-                await record_failure(
-                    key,
-                    "independent builder returned no candidate",
-                    title=self._registry.title_for(key, key),
-                    refresh_interval_s=self._registry.refresh_cadence(key),
-                    max_age_s=self._registry.max_age(key),
+                await cast(
+                    Awaitable[Any],
+                    record_failure(
+                        key,
+                        "independent builder returned no candidate",
+                        title=self._registry.title_for(key, key),
+                        refresh_interval_s=self._registry.refresh_cadence(key),
+                        max_age_s=self._registry.max_age(key),
+                    ),
                 )
             else:
                 await self._store.mark_placeholder(

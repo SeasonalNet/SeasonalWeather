@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from seasonalweather.job_store import (
     DurableJobService,
@@ -49,6 +49,7 @@ class ValidationJobRunner:
         *,
         preflight_executor: Any = None,
         validation_policy: ValidationPolicy = _DEFAULT_POLICY,
+        worker_backed: bool = False,
         metrics: MetricsRegistry | None = None,
         clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC).replace(microsecond=0),
     ) -> None:
@@ -57,6 +58,7 @@ class ValidationJobRunner:
         self.preflight_executor = preflight_executor
         self.metrics = metrics
         self.validation_policy = validation_policy
+        self.worker_backed = worker_backed
         self.clock = clock
 
     async def execute(
@@ -163,7 +165,7 @@ class ValidationJobRunner:
             )
         return result
 
-    def _raise_classified_failure(self, assignment: Any, exc: Exception) -> None:
+    def _raise_classified_failure(self, assignment: Any, exc: Exception) -> NoReturn:
         code, category, outcome, audit_message, raised_message = self._failure_details(exc)
         if outcome is not None:
             self._record_failure(
@@ -278,7 +280,9 @@ class ValidationJobRunner:
         context = ValidationContext(
             active_configuration_generation=active_generation,
             preflight_enabled=preflight_required,
-            preflight_probes=configured_preflight_probes(compiled) if preflight_required else (),
+            preflight_probes=(
+                configured_preflight_probes(compiled, worker_backed=self.worker_backed) if preflight_required else ()
+            ),
             preflight_executor=self.preflight_executor,
             environment_inputs=environment,
             policy=self.validation_policy,

@@ -59,6 +59,21 @@ def _runtime(tmp_path: Path) -> tuple[Clock, Lifecycle, JobRepository, DurableJo
     return clock, lifecycle, repository, service
 
 
+def test_periodic_reconciliation_runs_off_loop_and_can_be_stopped(tmp_path: Path, monkeypatch) -> None:
+    _, _, _, service = _runtime(tmp_path)
+    calls: list[str] = []
+
+    async def run_in_thread(function, *args):
+        calls.append(function.__name__)
+        service.stop_reconciliation()
+        return function(*args)
+
+    monkeypatch.setattr("seasonalweather.job_store.service.asyncio.to_thread", run_in_thread)
+    asyncio.run(service.run_reconciliation_forever(interval_seconds=0.1))
+
+    assert calls == ["reconcile"]
+
+
 def _admit_tts(
     service: DurableJobService,
     *,

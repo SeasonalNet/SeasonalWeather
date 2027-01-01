@@ -40,7 +40,7 @@ async def recover_nws(archive: PostgresArchiveRepository, api: NWSApi, cfg: AppC
     index = RecoveryResource(
         f"products:HWO:{office}",
         ArchiveTable.BACKFILL_CHECKPOINTS,
-        partial(api.recovery_json, f"products/types/HWO/locations/{office}", {"limit": "5"}),
+        partial(api.recovery_json, f"products/types/HWO/locations/{office}"),
     )
     await recover_recent(
         archive, [RecoveryResource(index.key, index.table, partial(_recover_products, archive, api, index))]

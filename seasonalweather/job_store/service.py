@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
+import logging
 import sqlite3
 from collections.abc import Callable
 from typing import Any
@@ -12,6 +14,8 @@ from ..lifecycle import AdmissionClosedError, Lifecycle
 from ..observability.job_metrics import PREFIX, count_job_metric
 from .models import DurableAdmission, JobStoreValidationError, ReconciliationSummary, RepositoryHealth
 from .repository import JobRepository
+
+log = logging.getLogger("seasonalweather.job_store.service")
 
 
 def _utc_now() -> dt.datetime:
@@ -37,6 +41,7 @@ class DurableJobService:
         self._admission = JobAdmissionService(lifecycle, clock=clock)
         self._reconciled = False
         self._diagnostic_sink = diagnostic_sink
+        self._reconciliation_stop = asyncio.Event()
 
     def initialize(self) -> ReconciliationSummary:
         self.repository.initialize()
@@ -103,6 +108,28 @@ class DurableJobService:
             now=self.clock(),
             batch_size=self.reconciliation_batch_size,
         )
+
+    async def run_reconciliation_forever(self, *, interval_seconds: float) -> None:
+        """Continuously reconcile durable leases without blocking the event loop."""
+        interval = max(0.1, float(interval_seconds))
+        self._reconciliation_stop.clear()
+        while not self._reconciliation_stop.is_set():
+            try:
+                await asyncio.to_thread(self.reconcile)
+            except Exception as exc:
+                log.exception("job_repository_periodic_reconciliation_failed")
+                self._diagnose(
+                    FOUNDATION_CODES["job.reconciliation_required"],
+                    "Periodic job repository reconciliation failed; the next bounded pass will retry.",
+                    exc,
+                )
+            try:
+                await asyncio.wait_for(self._reconciliation_stop.wait(), timeout=interval)
+            except TimeoutError:
+                continue
+
+    def stop_reconciliation(self) -> None:
+        self._reconciliation_stop.set()
 
     def observe_metrics(self) -> None:
         """Refresh scrape-time job gauges without hiding repository read failures."""

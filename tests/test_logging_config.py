@@ -13,7 +13,7 @@ from typing import cast
 from slixmpp.xmlstream.xmlstream import XMLStream
 
 from seasonalweather.config import AppConfig, load_config
-from seasonalweather.logging_config import StructuredJsonFormatter, setup_logging
+from seasonalweather.logging_config import StructuredJsonFormatter, _AnsiFormatter, setup_logging
 from seasonalweather.nwws import smoke_test
 from seasonalweather.nwws.source import normalize_nwws_message
 
@@ -256,3 +256,23 @@ def test_structured_json_formatter_renders_recent_backfill_fields(caplog) -> Non
     assert rendered["phase"] == "fetch"
     assert rendered["error_category"] == "http_status"
     assert rendered["error_detail"] == "RuntimeError>HttpFailure:http_status=404"
+
+
+def test_ansi_formatter_renders_recent_backfill_fields(caplog) -> None:
+    with caplog.at_level(logging.WARNING, logger="seasonalweather.database.recent_backfill"):
+        logging.getLogger("seasonalweather.database.recent_backfill").warning(
+            "Recent archive recovery failed",
+            extra={
+                "resource_key": "products:HWO:LWX",
+                "archive_table": "backfill_checkpoints",
+                "attempt": 2,
+                "phase": "fetch",
+                "error_category": "upstream",
+                "error_detail": "RuntimeError>HTTPStatusError:http_status=400",
+            },
+        )
+    rendered = _AnsiFormatter(fmt="%(asctime)s %(levelname)s %(name)s: %(message)s").format(caplog.records[-1])
+    assert "Recent archive recovery failed" in rendered
+    assert "resource_key=products:HWO:LWX" in rendered
+    assert "phase=fetch" in rendered
+    assert "error_detail=RuntimeError>HTTPStatusError:http_status=400" in rendered
