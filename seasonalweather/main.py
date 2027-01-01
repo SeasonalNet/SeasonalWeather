@@ -191,6 +191,8 @@ class Orchestrator:
         self.artifact_results: object | None = None
         self.worker_job_service: object | None = None
         self.worker_repository: object | None = None
+        self.command_store: object | None = None
+        self.command_job_coordinator: object | None = None
         self.worker_active_root: Path | None = None
         self.configuration_generation = 0
         self.capability_registry = capability_registry or CapabilityRegistry(

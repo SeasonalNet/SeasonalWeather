@@ -664,6 +664,7 @@ async def _run_api_server_impl(
         lifecycle=lifecycle,
         metrics=metrics_registry,
     )
+    orch.command_store = command_store
     segment_store = getattr(orch, "_seg_store", None)
     if segment_store is not None:
         await segment_store.reconcile_committed_refresh_commands(command_store)
@@ -675,6 +676,8 @@ async def _run_api_server_impl(
         database_available=db is not None,
         reconciliation_batch_size=cfg.jobs.reconciliation_batch_size,
     )
+    if job_service is not None:
+        orch.command_job_coordinator = CommandJobCoordinator(job_service.repository, command_store)
     artifact_composition = None
     swwp_manager = LiveWorkerSessionManager()
     swwp_session_factory = None

@@ -460,6 +460,18 @@ class ReloadRepository:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def pending_restart_required(self, *, limit: int = 100) -> tuple[dict[str, Any], ...]:
+        with self.database.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM configuration_reload_attempts
+                 WHERE phase = ? AND finished_at IS NOT NULL
+                 ORDER BY updated_at, attempt_id LIMIT ?
+                """,
+                (ReloadPhase.RESTART_REQUIRED.value, max(1, min(limit, 500))),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
     def incomplete(self, *, limit: int = 100) -> tuple[dict[str, Any], ...]:
         with self.database.connect() as conn:
             rows = conn.execute(

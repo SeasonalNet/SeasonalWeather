@@ -45,7 +45,16 @@ def _parser() -> argparse.ArgumentParser:
     lint.add_argument(
         "--preflight",
         action="store_true",
-        help="run bounded read-only checks for explicitly configured local paths",
+        help="run bounded read-only checks for explicitly configured paths",
+    )
+    lint.add_argument(
+        "--execution-context",
+        choices=("embedded", "worker-backed"),
+        default="embedded",
+        help=(
+            "execution topology for preflight checks; worker-backed defers worker-only "
+            "local executable checks and does not claim live worker qualification"
+        ),
     )
     lint.add_argument(
         "--warnings-as-errors",
@@ -70,7 +79,11 @@ def main(argv: list[str] | None = None) -> int:
     compiled = compile_path(args.config)
     context = ValidationContext(
         preflight_enabled=args.preflight,
-        preflight_probes=configured_preflight_probes(compiled) if args.preflight else (),
+        preflight_probes=(
+            configured_preflight_probes(compiled, worker_backed=args.execution_context == "worker-backed")
+            if args.preflight
+            else ()
+        ),
         environment_inputs=_environment_identities(),
         policy=ValidationPolicy(warning_blocks=args.warnings_as_errors),
     )

@@ -6,6 +6,7 @@ import asyncio
 import datetime as dt
 import hashlib
 import json
+import logging
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -63,6 +64,9 @@ class ReloadCancelled(ReloadRejected):
 
 class PostCommitRecoveryRequired(RuntimeError):
     """Durable generation is authoritative but retirement/finalization remains."""
+
+
+log = logging.getLogger(__name__)
 
 
 _SUCCESSFUL_COMMAND_OUTCOMES = frozenset(
@@ -158,6 +162,12 @@ class ConfigurationReloadService:
         *,
         idempotency_key: str,
     ) -> tuple[CommandRecord, bool]:
+        log.info(
+            "configuration reload request received actor=%s dry_run=%s expected_generation=%s",
+            request.actor,
+            request.dry_run,
+            request.expected_generation,
+        )
         self._require_acknowledgment_actor(request)
         record, replayed, admitted_request = await self._admit_durable(request, idempotency_key=idempotency_key)
         if replayed:
@@ -268,6 +278,12 @@ class ConfigurationReloadService:
             old_candidate_identity_sha256=old.candidate_identity_sha256,
         )
         self.repository.complete_admission(idempotency_key, attempt_id=attempt_id, command_id=record.command_id)
+        log.info(
+            "configuration reload accepted command_id=%s attempt_id=%s generation=%s",
+            record.command_id,
+            attempt_id,
+            old.generation,
+        )
         return record, replayed, admitted_request
 
     async def _repair_admission_journal(
@@ -348,6 +364,7 @@ class ConfigurationReloadService:
         if prior_result is not None:
             return prior_result
         started = time.monotonic()
+        log.info("configuration reload execution started command_id=%s attempt_id=%s", command_id, row["attempt_id"])
         outcome = ReloadOutcome.FAILED
         try:
             result = await self._execute_admitted_command(command_id, str(row["attempt_id"]), request)
@@ -366,6 +383,13 @@ class ConfigurationReloadService:
             _ = metrics.safe_observe(
                 "seasonalweather_reload_duration_seconds", time.monotonic() - started, labels=labels
             )
+            log.info(
+                "configuration reload finished command_id=%s attempt_id=%s outcome=%s duration_seconds=%.3f",
+                command_id,
+                row["attempt_id"],
+                outcome.value,
+                time.monotonic() - started,
+            )
 
     async def _execute_admitted_command(self, command_id: str, attempt_id: str, request: ReloadRequest) -> ReloadResult:
         old = self._active
@@ -383,12 +407,19 @@ class ConfigurationReloadService:
                 old_compiled,
             )
         except (asyncio.CancelledError, ReloadCancelled) as exc:
+            log.info("configuration reload cancelled command_id=%s attempt_id=%s", command_id, attempt_id)
             if attempt_id in self._pending_retirements:
                 raise
             self._record_cancelled_audit(attempt_id, request, old, exc)
             await self._cancel_command_if_open(command_id)
             raise
         except ReloadRejected as exc:
+            log.info(
+                "configuration reload rejected command_id=%s attempt_id=%s code=%s",
+                command_id,
+                attempt_id,
+                exc.code,
+            )
             self._record_failed_audit(attempt_id, request, old, exc)
             await self.command_store.mark_failed(
                 command_id,
@@ -402,6 +433,12 @@ class ConfigurationReloadService:
         except PostCommitRecoveryRequired:
             raise
         except BaseException as exc:
+            log.info(
+                "configuration reload failed command_id=%s attempt_id=%s error_type=%s",
+                command_id,
+                attempt_id,
+                type(exc).__name__,
+            )
             self._record_failed_audit(attempt_id, request, old, exc)
             self._diagnostic_promoter(
                 RELOAD_CODES["candidate_or_preparation_failed"],
@@ -414,7 +451,11 @@ class ConfigurationReloadService:
             )
             raise ReloadRejected("config_reload_failed", "Configuration reload failed safely.") from exc
         attempt_row = self.repository.get_attempt(attempt_id)
-        if attempt_row is not None and attempt_row.get("finished_at") is None:
+        if (
+            attempt_row is not None
+            and attempt_row.get("finished_at") is None
+            and result.outcome is not ReloadOutcome.RESTART_REQUIRED
+        ):
             return result
         if result.outcome is ReloadOutcome.CANCELLED:
             await self.command_store.mark_cancelled(command_id)
@@ -530,6 +571,7 @@ class ConfigurationReloadService:
     ) -> ReloadResult:
         candidate, candidate_compiled = self._load_command_candidate(attempt_id, request, old)
         await self._require_not_cancelled(request, attempt_id)
+        log.info("configuration reload validating command_id=%s attempt_id=%s", command_id, attempt_id)
         self.repository.transition(attempt_id, ReloadPhase.VALIDATION_QUEUED, at=self._now())
         self.repository.transition(attempt_id, ReloadPhase.VALIDATION_RUNNING, at=self._now())
         report_ref, report_sha256, report_mapping = await self._report(
@@ -556,6 +598,7 @@ class ConfigurationReloadService:
                 "Validation report failed independent controller verification.",
                 diagnostic_codes=(code_for_rule("validation.report_rejected"),),
             )
+        log.info("configuration reload validation report verified command_id=%s attempt_id=%s", command_id, attempt_id)
         self.repository.transition(
             attempt_id,
             ReloadPhase.REPORT_VERIFIED,
@@ -585,6 +628,13 @@ class ConfigurationReloadService:
             active_environment_inputs=old_candidate.environment_inputs,
             candidate_environment_inputs=candidate.environment_inputs,
         )
+        log.info(
+            "configuration reload classified command_id=%s attempt_id=%s disposition=%s effective_change=%s",
+            command_id,
+            attempt_id,
+            diff.disposition.value,
+            diff.effective_change,
+        )
         self.repository.transition(
             attempt_id,
             ReloadPhase.CLASSIFIED,
@@ -605,6 +655,7 @@ class ConfigurationReloadService:
         )
         if terminal is not None:
             return terminal
+        log.info("configuration reload preparing resources command_id=%s attempt_id=%s", command_id, attempt_id)
         configuration = build_runtime_config(candidate_compiled, environ=self._environ)
         self.repository.transition(attempt_id, ReloadPhase.PREPARING, at=self._now())
         await self._require_not_cancelled(request, attempt_id)
@@ -727,7 +778,7 @@ class ConfigurationReloadService:
                 ReloadPhase.RESTART_REQUIRED,
                 old.generation,
                 warning_ids,
-                "Candidate is valid but requires a process restart; nothing was applied.",
+                "Candidate is valid and queued for generation-fenced activation at next process start.",
                 diagnostic_codes=(RELOAD_CODES["operator_action_required"],),
             )
         acknowledged = self._acknowledged(
@@ -960,6 +1011,9 @@ class ConfigurationReloadService:
         finally:
             if progress["safe_lease"] is not None:
                 progress["safe_lease"].release()
+        log.info(
+            "configuration reload commit complete attempt_id=%s generation=%s", attempt_id, self._active.generation
+        )
         return await self._retirement_result(
             attempt_id,
             request,
@@ -1124,6 +1178,7 @@ class ConfigurationReloadService:
         progress: dict[str, Any],
     ) -> None:
         async with self._commit_lock:
+            log.info("configuration reload committing attempt_id=%s", attempt_id)
             await self._require_not_cancelled(request, attempt_id)
             if self._active.generation != old.generation:
                 raise ReloadRejected("stale_active_generation", "A newer configuration committed first.")
@@ -1223,6 +1278,81 @@ class ConfigurationReloadService:
                 "seasonalweather_reload_safe_point_seconds", time.monotonic() - started, labels={"outcome": outcome}
             )
 
+    async def _activate_pending_restart(self, row: Mapping[str, object]) -> ReloadResult:
+        attempt_id = str(row["attempt_id"])
+        log.info("configuration reload startup activation started attempt_id=%s", attempt_id)
+        command_id = str(row["command_id"])
+        request = _request_from_attempt(row)
+        old = self._active
+        candidate = self.candidates.load(str(row["candidate_reference"]))
+        candidate_compiled = self.candidates.compile(candidate)
+        report_reference = str(row["report_reference"])
+        report_sha256 = str(row["report_sha256"])
+        report_mapping = self.candidates.load_report(candidate, report_reference, report_sha256)
+        self.candidates.verify_commit_artifacts(candidate, report_reference, report_sha256)
+        warning_ids, warning_paths = _warnings(report_mapping)
+        diff = build_reload_diff(
+            self._active_compiled,
+            candidate_compiled,
+            active_generation=old.generation,
+            active_identity_sha256=old.candidate_identity_sha256,
+            candidate_identity_sha256=candidate.candidate_identity_sha256,
+            report_sha256=report_sha256,
+            warning_paths=warning_paths,
+            active_environment_inputs=self._active_candidate.environment_inputs,
+            candidate_environment_inputs=candidate.environment_inputs,
+        )
+        if diff.active_generation != old.generation or diff.disposition is not ReloadDisposition.RESTART_REQUIRED:
+            raise ReloadRejected(
+                "reload_fence_mismatch", "Pending restart candidate no longer matches the active generation."
+            )
+        configuration = build_runtime_config(candidate_compiled, environ=self._environ)
+        plan = await self.resource_preparer.prepare(
+            configuration,
+            diff=diff,
+            expected_generation=old.generation,
+            target_generation=old.generation + 1,
+            candidate_identity_sha256=candidate.candidate_identity_sha256,
+        )
+        plan.validate_ready()
+        self.repository.transition(attempt_id, ReloadPhase.PREPARING, at=self._now())
+        await self._serialized_commit(
+            attempt_id,
+            request,
+            candidate,
+            candidate_compiled,
+            report_reference,
+            report_sha256,
+            report_mapping,
+            diff,
+            warning_ids,
+            old,
+            plan,
+            {"safe_lease": None},
+        )
+        result = self._terminal_result(
+            attempt_id,
+            request,
+            candidate,
+            report_sha256,
+            diff,
+            ReloadOutcome.COMMITTED,
+            ReloadPhase.COMPLETED,
+            self._active.generation,
+            warning_ids,
+            "Restart-required candidate activated at process start.",
+            lifecycle_states={"activation": "completed", "startup": True},
+        )
+        await self._finalize_command(command_id, result)
+        return result
+
+    async def _reconcile_pending_restart(self) -> tuple[str, ...]:
+        repaired: list[str] = []
+        for row in self.repository.pending_restart_required(limit=500):
+            _ = await self._activate_pending_restart(row)
+            repaired.append(str(row["attempt_id"]))
+        return tuple(repaired)
+
     async def reconcile_startup(self) -> tuple[str, ...]:
         self.resource_preparer.synchronize_generation(self._active.generation)
         admission_repaired: list[str] = []
@@ -1277,6 +1407,7 @@ class ConfigurationReloadService:
             exclude_attempt_ids=frozenset((*self._pending_retirements, *self._pending_rollbacks)),
         )
         repaired: list[str] = list(dict.fromkeys((*admission_repaired, *resumed, *reconciled)))
+        repaired.extend(await self._reconcile_pending_restart())
         for row in self.repository.terminal_evidence_needing_command_finalization():
             if await self._repair_command_from_row(row):
                 attempt_id = str(row["attempt_id"])
@@ -2211,6 +2342,13 @@ class ConfigurationReloadService:
         retirement_evidence: Mapping[str, object] | None = None,
         finish: bool = True,
     ) -> ReloadResult:
+        log.info(
+            "configuration reload terminal state attempt_id=%s outcome=%s phase=%s generation=%s",
+            attempt_id,
+            outcome.value,
+            phase.value,
+            final_generation,
+        )
         audit_reference = f"audit_{attempt_id.removeprefix('reload_')}"
         result = ReloadResult(
             attempt_id=attempt_id,

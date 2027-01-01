@@ -512,7 +512,9 @@ def test_configuration_probe_factory_is_validation_owned_and_cli_independent() -
     assert "path.work_dir" in {probe.identifier for probe in probes}
     cli_source = (Path(__file__).resolve().parents[1] / "seasonalweather/cli/config.py").read_text(encoding="utf-8")
     assert "local_file_separation_probe" not in cli_source
-    assert "configured_preflight_probes(compiled)" in cli_source
+    assert (
+        'configured_preflight_probes(compiled, worker_backed=args.execution_context == "worker-backed")' in cli_source
+    )
 
 
 @pytest.mark.parametrize(

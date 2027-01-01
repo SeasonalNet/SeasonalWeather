@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
+
 from ..commands.contracts import (
     TERMINAL_COMMAND_STATUSES,
     CommandStatus,
@@ -20,6 +23,18 @@ class CommandJobCoordinator:
     ) -> None:
         self.repository = repository
         self.command_store = command_store
+        self._stop = asyncio.Event()
+
+    async def run_forever(self, *, interval_seconds: float, limit: int = 100) -> None:
+        """Continuously repair the non-atomic command/job synchronization boundary."""
+        self._stop.clear()
+        while not self._stop.is_set():
+            _ = await self.repair(limit=limit)
+            with suppress(TimeoutError):
+                _ = await asyncio.wait_for(self._stop.wait(), timeout=max(0.1, interval_seconds))
+
+    def stop(self) -> None:
+        self._stop.set()
 
     async def repair(self, *, limit: int = 100) -> int:
         repaired = 0
@@ -37,7 +52,7 @@ class CommandJobCoordinator:
         if command.status not in TERMINAL_COMMAND_STATUSES:
             siblings = tuple(
                 candidate
-                for candidate in self.repository.list_jobs(limit=500)
+                for candidate in self.repository.list_jobs_for_command(job.command_id)
                 if candidate.command_id == job.command_id
             )
             if command.status is CommandStatus.ACCEPTED:

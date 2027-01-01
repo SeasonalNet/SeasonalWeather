@@ -211,6 +211,15 @@ class JobRepository:
             ).fetchone()
         return self._job(row) if row is not None else None
 
+    def list_jobs_for_command(self, command_id: str, *, limit: int = 500) -> tuple[JobRecord, ...]:
+        bounded = max(1, min(int(limit), 5000))
+        with self.database.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE command_id = ? ORDER BY created_at, job_id LIMIT ?",
+                (command_id, bounded),
+            ).fetchall()
+        return tuple(self._job(row) for row in rows)
+
     def list_jobs(
         self,
         *,

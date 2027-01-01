@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ..database.nws_backfill import recover_nws
 from ..database.postgresql import PostgresPreflightState
+from ..job_store.command_sync import CommandJobCoordinator
 from ..lifecycle_records import LifecycleStage
 from ..nwws.source import (
     NwwsProductEnvelope,
@@ -480,6 +481,21 @@ class SeasonalWeatherServiceRuntime:
                 stop=o.db_housekeeper.stop,
             )
         job_service = getattr(o, "worker_job_service", None)
+        command_coordinator = getattr(o, "command_job_coordinator", None)
+        if isinstance(command_coordinator, CommandJobCoordinator):
+            supervisor.create_task(
+                command_coordinator.run_forever(
+                    interval_seconds=max(0.5, float(getattr(o.cfg.jobs, "assignment_ack_seconds", 10)) / 2),
+                    limit=o.cfg.jobs.reconciliation_batch_size,
+                ),
+                name="command_job_reconciliation",
+                required=False,
+                stop=command_coordinator.stop,
+                restart_factory=lambda: command_coordinator.run_forever(
+                    interval_seconds=max(0.5, float(getattr(o.cfg.jobs, "assignment_ack_seconds", 10)) / 2),
+                    limit=o.cfg.jobs.reconciliation_batch_size,
+                ),
+            )
         if job_service is not None:
             reconciliation_interval = max(
                 0.5,
