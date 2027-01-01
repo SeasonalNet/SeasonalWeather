@@ -303,6 +303,18 @@ health:
       stale_after_seconds: 900
       failure_threshold: 3
       critical: false
+    ipaws:
+      enabled: true
+      role: "alert_redundant"
+      stale_after_seconds: 300
+      failure_threshold: 3
+      critical: false
+    ern:
+      enabled: true
+      role: "alert_redundant"
+      stale_after_seconds: 1800
+      failure_threshold: 3
+      critical: false
 
 # KLWX tone-out product types (matches the NWR tone table)
 policy:

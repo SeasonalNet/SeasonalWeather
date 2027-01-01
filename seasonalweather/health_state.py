@@ -10,8 +10,8 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable, Mapping
 
 log = logging.getLogger("seasonalweather.health")
 
@@ -57,7 +57,7 @@ class _SourceState:
     cfg: HealthSourceConfig
     last_success: dt.datetime | None = None
     last_failure: dt.datetime | None = None
-    observed_since: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.timezone.utc))
+    observed_since: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC))
     consecutive_failures: int = 0
     disabled_reason: str = ""
     last_error: str = ""
@@ -93,6 +93,12 @@ def default_health_sources() -> tuple[HealthSourceConfig, ...]:
         HealthSourceConfig(name="nwws_oi", role="alert_redundant", stale_after_seconds=600, failure_threshold=2),
         HealthSourceConfig(name="cap_api", role="alert", stale_after_seconds=300, failure_threshold=3, critical=True),
         HealthSourceConfig(name="nws_api", role="forecast", stale_after_seconds=900, failure_threshold=3),
+        # IPAWS polls on a ~90s cadence; a successful fetch+parse is the liveness signal.
+        HealthSourceConfig(name="ipaws", role="alert_redundant", stale_after_seconds=300, failure_threshold=3),
+        # ERN is continuous audio: liveness is the decoder process / decoded line, not
+        # accepted headers (the channel is silent most of the time). Generous staleness
+        # keeps quiet audio from flapping the cycle mode.
+        HealthSourceConfig(name="ern", role="alert_redundant", stale_after_seconds=1800, failure_threshold=3),
     )
 
 
@@ -149,7 +155,7 @@ class HealthStateMachine:
         self._sources: dict[str, _SourceState] = {s.name: _SourceState(s) for s in self.cfg.sources}
         self._probes: dict[str, Probe] = {}
         self._mode = "normal"
-        self._mode_since = dt.datetime.now(dt.timezone.utc)
+        self._mode_since = dt.datetime.now(dt.UTC)
         self._last_snapshot = HealthCycleContext()
         self._lock = asyncio.Lock()
 
@@ -168,7 +174,7 @@ class HealthStateMachine:
         st = self._sources.get(source)
         if st is None:
             return
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         st.last_success = now
         st.consecutive_failures = 0
         st.last_error = ""
@@ -177,7 +183,7 @@ class HealthStateMachine:
         st = self._sources.get(source)
         if st is None:
             return
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         st.last_failure = now
         st.consecutive_failures += 1
         st.last_error = str(error or "failure")[:180]
@@ -190,7 +196,7 @@ class HealthStateMachine:
         st = self._sources.get(source)
         if st is None:
             return None
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         observed_at = st.last_success or st.last_failure
         age_seconds = (
             max(0.0, (now - observed_at).total_seconds())
@@ -257,7 +263,7 @@ class HealthStateMachine:
             self._last_snapshot = HealthCycleContext()
             return self._last_snapshot
         async with self._lock:
-            now = dt.datetime.now(dt.timezone.utc)
+            now = dt.datetime.now(dt.UTC)
             impaired = self._impaired_sources(now)
             new_mode, reasons = self._compute_mode(impaired)
 

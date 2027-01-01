@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ..diagnostics.bindings import FOUNDATION_CODES
 from ..same.locations import (
@@ -171,6 +172,8 @@ class ErnGwesMonitor:
         name: str = "ERN/JON",
         decoder_backend: str = "auto",
         diagnostic_sink: object | None = None,
+        metrics: Any | None = None,
+        health_state: Any | None = None,
     ) -> None:
         self.out_queue = out_queue
         self.same_fips_allow = normalize_same_allow_set(same_fips_allow)
@@ -183,6 +186,8 @@ class ErnGwesMonitor:
         self.name = str(name)
         self.decoder_backend = _normalize_decoder_backend(decoder_backend)
         self._diagnostic_sink = diagnostic_sink
+        self._metrics = metrics
+        self._health_state = health_state
 
         if not self.url:
             raise ValueError("ERN monitor requires a non-empty url")
@@ -201,6 +206,24 @@ class ErnGwesMonitor:
             exception=exception,
             source_id=self.name[:128],
         )
+
+    def _mark_success(self) -> None:
+        mark = getattr(self._health_state, "mark_success", None)
+        if callable(mark):
+            _ = mark("ern")
+
+    def _mark_failure(self, error: object = "") -> None:
+        mark = getattr(self._health_state, "mark_failure", None)
+        if callable(mark):
+            _ = mark("ern", error)
+
+    def _inc(self, disposition: str) -> None:
+        if self._metrics is not None:
+            _ = self._metrics.safe_inc("seasonalweather_ern_events_total", labels={"disposition": disposition})
+
+    def _set_active(self, value: float) -> None:
+        if self._metrics is not None:
+            _ = self._metrics.safe_set("seasonalweather_ern_decoder_active", value)
 
     def _service_area_hit(self, locs: Sequence[str], event_code: str | None = None) -> bool:
         if any(is_national_same_location(location) for location in locs) and not is_national_scope_event_code(
@@ -301,6 +324,8 @@ class ErnGwesMonitor:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                self._mark_failure(exc)
+                self._set_active(0.0)
                 self._diagnose(
                     FOUNDATION_CODES["ern.transport_failed"],
                     "The ERN decoder process could not be started.",
@@ -309,6 +334,8 @@ class ErnGwesMonitor:
                 await asyncio.sleep(2.0)
                 continue
 
+            self._mark_success()
+            self._set_active(1.0)
             assert proc.stdout is not None
             assert proc.stderr is not None
             stdout = proc.stdout
@@ -339,10 +366,16 @@ class ErnGwesMonitor:
 
                     ev = self._parse_jsonl_line(line)
                     if not ev:
+                        self._inc("parse_rejected")
                         continue
+
+                    # A decoded line proves the audio/decoder path is live, even when
+                    # the event itself is gated or out of area below.
+                    self._mark_success()
 
                     # Confidence gate (keep it low; ERN audio quality can be… "heritage")
                     if ev.confidence < self.confidence_min:
+                        self._inc("dropped_low_confidence")
                         continue
 
                     # Only headers are service-area-filtered; EOM is informational.
@@ -357,12 +390,15 @@ class ErnGwesMonitor:
                             ",".join(ev.locations[:12]) + ("..." if len(ev.locations) > 12 else ""),
                             ev.text,
                         )
+                        self._inc("dropped_out_of_area")
                         continue
 
                     # Non-blocking enqueue (drop if full rather than wedging the monitor)
                     try:
                         self.out_queue.put_nowait(ev)
+                        self._inc("accepted")
                     except asyncio.QueueFull:
+                        self._inc("dropped_queue_full")
                         log.warning("ERN queue full; dropping event %s %s", ev.kind, ev.text[:32])
                         self._diagnose(
                             FOUNDATION_CODES["ern.stream_degraded"],
@@ -380,6 +416,10 @@ class ErnGwesMonitor:
                 with suppress(Exception):
                     await asyncio.wait_for(proc.wait(), timeout=2.0)
 
+            self._mark_failure("decoder stream exited")
+            self._set_active(0.0)
+            if self._metrics is not None:
+                _ = self._metrics.safe_inc("seasonalweather_ern_decoder_restarts_total")
             # Restart backoff
             log.warning("ERN monitor exited; restarting in 2s (%s)", self.name)
             self._diagnose(

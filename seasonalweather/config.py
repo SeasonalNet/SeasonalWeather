@@ -2091,6 +2091,20 @@ def _build_app_config(
             "failure_threshold": 3,
             "critical": False,
         },
+        "ipaws": {
+            "enabled": True,
+            "role": "alert_redundant",
+            "stale_after_seconds": 300,
+            "failure_threshold": 3,
+            "critical": False,
+        },
+        "ern": {
+            "enabled": True,
+            "role": "alert_redundant",
+            "stale_after_seconds": 1800,
+            "failure_threshold": 3,
+            "critical": False,
+        },
     }
     health_sources: list[HealthSourceConfig] = []
     if isinstance(health_sources_raw, dict):

@@ -655,18 +655,7 @@ def build_runtime_health_service(
         )
     )
 
-    probes.extend(_source_probe(runtime, source) for source in ("nwws_oi", "cap_api", "nws_api"))
-    for source, enabled in (
-        ("ipaws", bool(cfg.ipaws.enabled)),
-        ("ern", bool(cfg.ern.enabled)),
-    ):
-        probes.append(
-            _constant_probe(
-                f"source_{source}",
-                ComponentState.UNKNOWN if enabled else ComponentState.DISABLED,
-                reason="state_unavailable" if enabled else "disabled_by_configuration",
-            )
-        )
+    probes.extend(_source_probe(runtime, source) for source in ("nwws_oi", "cap_api", "nws_api", "ipaws", "ern"))
 
     required_capability_names = tuple(sorted(set(required_capabilities)))
     if len(required_capability_names) > _MAX_REQUIRED_CAPABILITIES:

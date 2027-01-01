@@ -226,6 +226,10 @@ class SeasonalWeatherServiceRuntime:
             o.health_state.mark_disabled("nwws_oi", "nwws_disabled")
         if not o.cfg.cap.enabled:
             o.health_state.mark_disabled("cap_api", "cap_disabled")
+        if not o.cfg.ipaws.enabled:
+            o.health_state.mark_disabled("ipaws", "ipaws_disabled")
+        if not o.cfg.ern.enabled:
+            o.health_state.mark_disabled("ern", "ern_disabled")
 
         def _health_changed(_ctx) -> None:
             try:
@@ -382,6 +386,7 @@ class SeasonalWeatherServiceRuntime:
 
         if o.cfg.ipaws.enabled:
             if IpawsCapPoller is None or IpawsCapEvent is None:
+                o.health_state.mark_disabled("ipaws", "ipaws_import_failed")
                 log.warning("IPAWS enabled but ipaws_cap.py import failed; IPAWS is disabled.")
             else:
                 ipaws_poller = IpawsCapPoller(
@@ -395,6 +400,7 @@ class SeasonalWeatherServiceRuntime:
                     database=o.database,
                     diagnostic_sink=getattr(o, "cap_diagnostic_sink", None),
                     metrics=getattr(o, "metrics", None),
+                    health_state=o.health_state,
                 )
                 supervisor.create_task(
                     ipaws_poller.run_forever(),
@@ -418,10 +424,12 @@ class SeasonalWeatherServiceRuntime:
 
         if o.cfg.ern.enabled:
             if ErnGwesMonitor is None or ErnSameEvent is None:
+                o.health_state.mark_disabled("ern", "ern_import_failed")
                 log.warning("ERN enabled but ern_gwes.py import failed; ERN is disabled.")
             else:
                 url = o.cfg.ern.url.strip()
                 if not url:
+                    o.health_state.mark_disabled("ern", "ern_url_empty")
                     log.warning("ERN enabled but SEASONAL_ERN_URL is empty; ERN is disabled.")
                 else:
                     ern_cfg = o.cfg.ern
@@ -437,6 +445,8 @@ class SeasonalWeatherServiceRuntime:
                         name=ern_cfg.name,
                         decoder_backend=ern_cfg.decoder_backend,
                         diagnostic_sink=getattr(o, "ern_diagnostic_sink", None),
+                        metrics=getattr(o, "metrics", None),
+                        health_state=o.health_state,
                     )
                     supervisor.create_task(
                         mon.run_forever(),

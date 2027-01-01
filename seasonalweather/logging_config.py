@@ -108,6 +108,12 @@ class StructuredJsonFormatter(logging.Formatter):
         "outcome",
         "reason",
         "status_code",
+        "resource_key",
+        "archive_table",
+        "attempt",
+        "phase",
+        "error_category",
+        "error_detail",
     )
 
     def format(self, record: logging.LogRecord) -> str:

@@ -463,6 +463,28 @@ def create_default_metrics() -> MetricsRegistry:
         max_series=1,
     )
     registry.register_counter(
+        "seasonalweather_ern_events_total",
+        "ERN decoded events by bounded disposition.",
+        labels=("disposition",),
+        max_series=8,
+    )
+    registry.register_counter(
+        "seasonalweather_ern_decoder_restarts_total",
+        "ERN decoder process restarts.",
+        max_series=1,
+    )
+    registry.register_gauge(
+        "seasonalweather_ern_decoder_active",
+        "Whether the ERN decoder process is currently running (1) or not (0).",
+        max_series=1,
+    )
+    registry.register_counter(
+        "seasonalweather_ipaws_polls_total",
+        "IPAWS poll attempts by bounded outcome.",
+        labels=("outcome",),
+        max_series=2,
+    )
+    registry.register_counter(
         "seasonalweather_outbound_requests_total",
         "Bounded outbound HTTP request attempts by client and operation.",
         labels=("client", "mode", "operation", "status"),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import sys
 import xml.etree.ElementTree as ET
@@ -12,7 +13,7 @@ from typing import cast
 from slixmpp.xmlstream.xmlstream import XMLStream
 
 from seasonalweather.config import AppConfig, load_config
-from seasonalweather.logging_config import setup_logging
+from seasonalweather.logging_config import StructuredJsonFormatter, setup_logging
 from seasonalweather.nwws import smoke_test
 from seasonalweather.nwws.source import normalize_nwws_message
 
@@ -231,3 +232,27 @@ def test_smoke_sink_logs_metadata_without_raw_product_text(caplog) -> None:
     assert "SMOKE_RAW_PRODUCT_SENTINEL" not in caplog.text
     assert "smoke-metadata" in caplog.text
     assert envelope.content_hash in caplog.text
+
+
+def test_structured_json_formatter_renders_recent_backfill_fields(caplog) -> None:
+    with caplog.at_level(logging.WARNING, logger="seasonalweather.database.recent_backfill"):
+        logging.getLogger("seasonalweather.database.recent_backfill").warning(
+            "Recent archive recovery failed",
+            extra={
+                "resource_key": "station:KGAI",
+                "archive_table": "observations",
+                "attempt": 2,
+                "phase": "fetch",
+                "error_category": "http_status",
+                "error_detail": "RuntimeError>HttpFailure:http_status=404",
+            },
+        )
+
+    rendered = json.loads(StructuredJsonFormatter().format(caplog.records[-1]))
+
+    assert rendered["resource_key"] == "station:KGAI"
+    assert rendered["archive_table"] == "observations"
+    assert rendered["attempt"] == "2"
+    assert rendered["phase"] == "fetch"
+    assert rendered["error_category"] == "http_status"
+    assert rendered["error_detail"] == "RuntimeError>HttpFailure:http_status=404"

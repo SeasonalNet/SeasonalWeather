@@ -396,6 +396,7 @@ class IpawsCapPoller:
         database: Any | None = None,
         diagnostic_sink: object | None = None,
         metrics: MetricsRegistry | None = None,
+        health_state: Any | None = None,
     ) -> None:
         self.out_queue = out_queue
         self.poll_seconds = max(30, int(poll_seconds))
@@ -416,8 +417,23 @@ class IpawsCapPoller:
         )
         self._diagnostic_sink = diagnostic_sink
         self._metrics = metrics
+        self._health_state = health_state
 
         self._client: httpx2.AsyncClient | None = None
+
+    def _mark_success(self) -> None:
+        mark = getattr(self._health_state, "mark_success", None)
+        if callable(mark):
+            _ = mark("ipaws")
+
+    def _mark_failure(self, error: object = "") -> None:
+        mark = getattr(self._health_state, "mark_failure", None)
+        if callable(mark):
+            _ = mark("ipaws", error)
+
+    def _poll_outcome(self, outcome: str) -> None:
+        if self._metrics is not None:
+            _ = self._metrics.safe_inc("seasonalweather_ipaws_polls_total", labels={"outcome": outcome})
 
     def _diagnose(self, code: str, message: str, exception: BaseException | None = None) -> None:
         sink = self._diagnostic_sink
@@ -650,6 +666,8 @@ class IpawsCapPoller:
                 try:
                     xml_text = await self._fetch_xml()
                     events = self._parse_alerts(xml_text)
+                    self._mark_success()
+                    self._poll_outcome("success")
 
                     for ev in events:
                         k = self._dedupe_key(ev)
@@ -705,6 +723,8 @@ class IpawsCapPoller:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    self._mark_failure(exc)
+                    self._poll_outcome("failure")
                     log.exception("IPAWS poll loop error")
                     self._diagnose(
                         FOUNDATION_CODES["cap.source_failed"],
