@@ -356,6 +356,38 @@ def test_restart_required_and_dry_run_never_prepare_or_increment(tmp_path: Path,
     assert not preparer.plans
 
 
+def test_persisted_restart_required_attempt_activates_on_next_service_start(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    first, _commands, _preparer, _jobs = _service(tmp_path, monkeypatch)
+    restart = _write_candidate(
+        tmp_path,
+        'path: "/var/lib/seasonalweather/state/seasonalweather.sqlite3"',
+        'path: "/tmp/persisted-restart.sqlite3"',
+        name="persisted-restart.yaml",
+    )
+    result, command = asyncio.run(
+        _execute(first, _commands, ReloadRequest(actor="operator", source_path=str(restart)), key="persisted-restart")
+    )
+    assert result.outcome is ReloadOutcome.RESTART_REQUIRED
+    persisted = first.repository.get_attempt(result.attempt_id)
+    assert persisted is not None
+    assert persisted["phase"] == ReloadPhase.RESTART_REQUIRED.value
+    assert persisted["finished_at"] is not None
+    assert json.loads(str(persisted["audit_json"]))["dry_run"] is False
+
+    second, second_commands, _second_preparer, _second_jobs = _service(tmp_path, monkeypatch)
+    repaired = asyncio.run(second.reconcile_startup())
+
+    assert result.attempt_id in repaired
+    assert second.active.generation == 1
+    completed = second.repository.get_attempt(result.attempt_id)
+    assert completed is not None
+    assert completed["phase"] == ReloadPhase.COMPLETED.value
+    assert asyncio.run(second_commands.get(command.command_id)).status.value == "succeeded"
+
+
 @pytest.mark.parametrize("case", ("noop", "dry_run", "restart_required", "acknowledgment_required"))
 def test_task_cancellation_prevents_every_report_only_success(
     tmp_path: Path,

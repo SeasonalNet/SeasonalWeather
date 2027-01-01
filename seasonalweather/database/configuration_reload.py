@@ -32,6 +32,7 @@ _ALLOWED: dict[ReloadPhase, frozenset[ReloadPhase]] = {
             ReloadPhase.REJECTED,
         }
     ),
+    ReloadPhase.RESTART_REQUIRED: frozenset({ReloadPhase.PREPARING, ReloadPhase.REJECTED}),
     ReloadPhase.PREPARING: frozenset(
         {
             ReloadPhase.AWAITING_SAFE_POINT,

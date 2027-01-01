@@ -1346,10 +1346,79 @@ class ConfigurationReloadService:
         await self._finalize_command(command_id, result)
         return result
 
+    @staticmethod
+    def _restart_row_has_terminal_evidence(row: Mapping[str, object]) -> bool:
+        return all(
+            (
+                row.get("phase") == ReloadPhase.RESTART_REQUIRED.value,
+                row.get("outcome") == ReloadOutcome.RESTART_REQUIRED.value,
+                bool(row.get("finished_at")),
+                bool(row.get("audit_json")),
+            )
+        )
+
+    async def _pending_restart_is_eligible(self, row: Mapping[str, object]) -> bool:
+        if not self._restart_row_has_terminal_evidence(row):
+            return False
+        try:
+            audit = json.loads(str(row["audit_json"]))
+            command = await self.command_store.get(str(row["command_id"]))
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            return False
+        return (
+            not bool(row.get("dry_run"))
+            and isinstance(audit, dict)
+            and not bool(audit.get("dry_run"))
+            and audit.get("outcome") == ReloadOutcome.RESTART_REQUIRED.value
+            and audit.get("phase") == ReloadPhase.RESTART_REQUIRED.value
+            and command is not None
+            and command.status.value == "succeeded"
+        )
+
+    async def _quarantine_pending_restart_failure(self, row: Mapping[str, object], error: BaseException) -> None:
+        attempt_id = str(row["attempt_id"])
+        command_id = str(row["command_id"])
+        request = _request_from_attempt(row)
+        self._record_failed_audit(attempt_id, request, self._active, error)
+        command = await self.command_store.get(command_id)
+        if command is not None and command.status.value in {"accepted", "running"}:
+            await self.command_store.mark_failed(
+                command_id,
+                {
+                    "code": "restart_activation_failed",
+                    "message": "Queued restart-required configuration could not be activated.",
+                },
+            )
+        log.error(
+            "configuration reload startup activation failed and was quarantined attempt_id=%s error_type=%s",
+            attempt_id,
+            type(error).__name__,
+        )
+
     async def _reconcile_pending_restart(self) -> tuple[str, ...]:
         repaired: list[str] = []
         for row in self.repository.pending_restart_required(limit=500):
-            _ = await self._activate_pending_restart(row)
+            if not await self._pending_restart_is_eligible(row):
+                log.info("configuration reload startup activation skipped ineligible attempt_id=%s", row["attempt_id"])
+                continue
+            try:
+                _ = await self._activate_pending_restart(row)
+            except Exception as exc:
+                if self._active.generation > int(row.get("old_generation", self._active.generation)):
+                    log.error(
+                        "configuration reload startup activation reached durable commit; postcommit recovery remains pending attempt_id=%s",
+                        row["attempt_id"],
+                    )
+                    continue
+                try:
+                    await self._quarantine_pending_restart_failure(row, exc)
+                except Exception as quarantine_error:
+                    log.error(
+                        "configuration reload activation failure quarantine failed attempt_id=%s error_type=%s",
+                        row["attempt_id"],
+                        type(quarantine_error).__name__,
+                    )
+                continue
             repaired.append(str(row["attempt_id"]))
         return tuple(repaired)
 
